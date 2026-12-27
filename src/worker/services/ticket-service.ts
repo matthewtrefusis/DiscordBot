@@ -64,6 +64,7 @@ export async function openTicketChannel(
     openerTag: string;
     subject?: string;
     details?: string;
+    category?: string;
   },
 ): Promise<{ ok: true; ticket: Ticket } | { ok: false; error: string }> {
   if (!env.DISCORD_BOT_TOKEN) {
@@ -92,12 +93,12 @@ export async function openTicketChannel(
     };
   }
 
-  const [botUser, category] = await Promise.all([
+  const [botUser, categoryChannel] = await Promise.all([
     getBotUser(env.DISCORD_BOT_TOKEN),
     getChannel(env.DISCORD_BOT_TOKEN, config.ticketCategoryId),
   ]);
 
-  const existingOverwrites = category.permission_overwrites ?? [];
+  const existingOverwrites = categoryChannel.permission_overwrites ?? [];
   const everyone = existingOverwrites.find(
     (ow) => ow.id === input.guildId && ow.type === 0,
   );
@@ -132,9 +133,26 @@ export async function openTicketChannel(
     { id: botUser.id, type: 1, allow: BOT_ALLOW, deny: "0" },
   ];
 
-  const subject = (input.subject?.trim() || "Support Request").slice(0, 100);
+  const cleanCategory =
+    input.category && input.category !== "general"
+      ? sanitizeChannelSlug(input.category).slice(0, 20)
+      : null;
+  const categoryLabel = cleanCategory
+    ? cleanCategory
+        .split("-")
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" ")
+    : null;
+  const rawSubject = input.subject?.trim() || "Support Request";
+  const subject = (
+    categoryLabel ? `[${categoryLabel}] ${rawSubject}` : rawSubject
+  ).slice(0, 100);
+  const channelName = cleanCategory
+    ? `ticket-${cleanCategory}-${sanitizeChannelSlug(input.openerTag)}`
+    : `ticket-${sanitizeChannelSlug(input.openerTag)}`;
+
   const channel = await createGuildChannel(env.DISCORD_BOT_TOKEN, input.guildId, {
-    name: `ticket-${sanitizeChannelSlug(input.openerTag)}`,
+    name: channelName.slice(0, 100),
     type: 0,
     parent_id: config.ticketCategoryId,
     permission_overwrites: overwrites,

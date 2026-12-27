@@ -95,7 +95,7 @@ export function Layout({
               <Zap size={18} />
             </div>
             <div>
-              <span className="brand-title">PulseBot</span>
+              <span className="brand-title">Matthew's Bot</span>
               <span className="brand-sub">Control Deck</span>
             </div>
           </div>

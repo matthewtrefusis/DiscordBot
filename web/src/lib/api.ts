@@ -4,7 +4,9 @@ import type {
   DiscordGuildMeta,
   EmbedDraft,
   FaqItem,
+  GuildBackupPayload,
   GuildConfig,
+  GuildHealthResponse,
   GuildOverviewResponse,
   ManageableGuild,
   ModerationAction,
@@ -19,6 +21,7 @@ import type {
   StreamPlatform,
   StreamSource,
   Ticket,
+  TicketPanelButton,
   TicketStatus,
 } from "@shared/types";
 
@@ -89,6 +92,23 @@ export const api = {
       `/api/guilds/${guildId}/prune`,
       { method: "POST" },
     ),
+  getHealth: (guildId: string) =>
+    request<GuildHealthResponse>(`/api/guilds/${guildId}/health`),
+  exportBackup: (guildId: string) =>
+    request<GuildBackupPayload>(`/api/guilds/${guildId}/export`),
+  importBackup: (guildId: string, payload: unknown) =>
+    request<{
+      ok: boolean;
+      imported: {
+        config: boolean;
+        faqs: number;
+        rolePanels: number;
+        customCommands: number;
+      };
+    }>(`/api/guilds/${guildId}/import`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   listStreams: (guildId: string) =>
     request<{ sources: StreamSource[] }>(`/api/guilds/${guildId}/streams`),
@@ -102,6 +122,8 @@ export const api = {
       customTemplate?: string | null;
       notifyLive: boolean;
       notifyVideos: boolean;
+      excludeShorts?: boolean;
+      editOnOffline?: boolean;
     },
   ) =>
     request<{ source: StreamSource }>(`/api/guilds/${guildId}/streams`, {
@@ -117,6 +139,8 @@ export const api = {
       customTemplate: string | null;
       notifyLive: boolean;
       notifyVideos: boolean;
+      excludeShorts: boolean;
+      editOnOffline: boolean;
       paused: boolean;
     }>,
   ) =>
@@ -142,7 +166,8 @@ export const api = {
       channelId: string;
       title: string;
       description: string;
-      buttonLabel: string;
+      buttonLabel?: string;
+      buttons?: TicketPanelButton[];
       color: number;
     },
   ) =>

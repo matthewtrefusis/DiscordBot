@@ -208,4 +208,154 @@ describe("Cron Jobs: Poller, Announcements & Auto-Pruning", () => {
       announcements: 1,
     });
   });
+
+  it("filters YouTube Shorts when excludeShorts is enabled and advances last_video_id", async () => {
+    const testEnv = makeEnv();
+    await testEnv.DB.prepare("DELETE FROM stream_sources").run();
+    await upsertGuildConfig(testEnv.DB, GUILD_ID, {
+      streamDefaultChannelId: CHANNEL_ID,
+    });
+    await createStreamSource(testEnv.DB, {
+      guildId: GUILD_ID,
+      platform: "youtube",
+      externalId: "UC9999999999999999999999",
+      handle: "@shortstest",
+      displayName: "ShortsTest",
+      channelUrl: "https://www.youtube.com/@shortstest",
+      uploadsPlaylistId: "UU9999999999999999999999",
+      notifyLive: false,
+      notifyVideos: true,
+      excludeShorts: true,
+      lastLiveId: null,
+      lastVideoId: "prev-vid",
+    });
+
+    const discordPosts: string[] = [];
+    let currentVideo = { id: "short-1", title: "Quick Clip #shorts", duration: "PT45S" };
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("googleapis.com/youtube/v3/playlistItems")) {
+        return Response.json({
+          items: [
+            {
+              contentDetails: {
+                videoId: currentVideo.id,
+                videoPublishedAt: new Date().toISOString(),
+              },
+            },
+          ],
+        });
+      }
+      if (url.includes("googleapis.com/youtube/v3/videos")) {
+        return Response.json({
+          items: [
+            {
+              id: currentVideo.id,
+              snippet: { title: currentVideo.title, liveBroadcastContent: "none" },
+              contentDetails: { duration: currentVideo.duration },
+            },
+          ],
+        });
+      }
+      if (init?.method === "POST" && url.includes(`/channels/${CHANNEL_ID}/messages`)) {
+        discordPosts.push(String(init.body));
+        return Response.json({ id: "yt-post" });
+      }
+      return Response.json({});
+    });
+
+    // Short (45s) is skipped, yet last_video_id advances so we don't re-check it forever
+    const shortRun = await processStreamPolls(testEnv, Date.now(), { force: true });
+    expect(shortRun).toEqual({ checked: 1, alertsSent: 0 });
+    expect(discordPosts).toHaveLength(0);
+
+    const rowAfterShort = await testEnv.DB.prepare(
+      "SELECT last_video_id FROM stream_sources WHERE external_id = ?",
+    )
+      .bind("UC9999999999999999999999")
+      .first<{ last_video_id: string | null }>();
+    expect(rowAfterShort?.last_video_id).toBe("short-1");
+
+    // Full video (5m10s) triggers alert
+    currentVideo = { id: "full-1", title: "Full Tutorial", duration: "PT5M10S" };
+    const fullRun = await processStreamPolls(testEnv, Date.now() + 300_000, { force: true });
+    expect(fullRun).toEqual({ checked: 1, alertsSent: 1 });
+    expect(discordPosts).toHaveLength(1);
+    expect(discordPosts[0]).toContain("Full Tutorial");
+  });
+
+  it("captures live alert message ID and auto-edits it to STREAM ENDED when stream goes offline", async () => {
+    const testEnv = makeEnv();
+    await testEnv.DB.prepare("DELETE FROM stream_sources").run();
+    await upsertGuildConfig(testEnv.DB, GUILD_ID, {
+      streamDefaultChannelId: CHANNEL_ID,
+    });
+    await createStreamSource(testEnv.DB, {
+      guildId: GUILD_ID,
+      platform: "twitch",
+      externalId: "50",
+      handle: "offlinecheck",
+      displayName: "OfflineCheck",
+      channelUrl: "https://www.twitch.tv/offlinecheck",
+      notifyLive: true,
+      notifyVideos: false,
+      editOnOffline: true,
+      lastLiveId: null,
+      lastVideoId: null,
+    });
+
+    let live = true;
+    const editedPayloads: Array<{ url: string; body: string }> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("id.twitch.tv/oauth2/token")) {
+        return Response.json({ access_token: "tw-tok", expires_in: 3600 });
+      }
+      if (url.includes("api.twitch.tv/helix/streams")) {
+        return Response.json({
+          data: live ? [{ id: "stream-50", title: "Late Night Build" }] : [],
+        });
+      }
+      if (url.includes("api.twitch.tv/helix/videos")) {
+        return Response.json({ data: [] });
+      }
+      if (init?.method === "POST" && url.includes(`/channels/${CHANNEL_ID}/messages`)) {
+        return Response.json({ id: "live-msg-50" });
+      }
+      if (init?.method === "PATCH" && url.includes(`/channels/${CHANNEL_ID}/messages/live-msg-50`)) {
+        editedPayloads.push({ url, body: String(init.body) });
+        return Response.json({ id: "live-msg-50" });
+      }
+      return Response.json({});
+    });
+
+    // Live poll saves alert message ID
+    const liveRun = await processStreamPolls(testEnv, Date.now(), { force: true });
+    expect(liveRun).toEqual({ checked: 1, alertsSent: 1 });
+    const storedLive = await testEnv.DB.prepare(
+      "SELECT last_alert_channel_id, last_alert_message_id FROM stream_sources WHERE external_id = '50'",
+    ).first<{ last_alert_channel_id: string | null; last_alert_message_id: string | null }>();
+    expect(storedLive).toEqual({
+      last_alert_channel_id: CHANNEL_ID,
+      last_alert_message_id: "live-msg-50",
+    });
+
+    // Offline poll edits live message and clears tracking IDs
+    live = false;
+    const offlineRun = await processStreamPolls(testEnv, Date.now() + 300_000, { force: true });
+    expect(offlineRun).toEqual({ checked: 1, alertsSent: 0 });
+    expect(editedPayloads).toHaveLength(1);
+    expect(editedPayloads[0].body).toContain("STREAM ENDED");
+    expect(editedPayloads[0].body).toContain("OfflineCheck is now offline");
+
+    const storedOffline = await testEnv.DB.prepare(
+      "SELECT last_alert_channel_id, last_alert_message_id FROM stream_sources WHERE external_id = '50'",
+    ).first<{ last_alert_channel_id: string | null; last_alert_message_id: string | null }>();
+    expect(storedOffline).toEqual({
+      last_alert_channel_id: null,
+      last_alert_message_id: null,
+    });
+  });
 });

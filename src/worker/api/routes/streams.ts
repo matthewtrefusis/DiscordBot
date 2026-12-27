@@ -58,6 +58,8 @@ streamsRoutes.post("/", async (c) => {
       customTemplate: parsed.data.customTemplate ?? null,
       notifyLive: parsed.data.notifyLive,
       notifyVideos: parsed.data.notifyVideos,
+      excludeShorts: parsed.data.excludeShorts,
+      editOnOffline: parsed.data.editOnOffline,
       lastLiveId: resolved.lastLiveId,
       lastVideoId: resolved.lastVideoId,
     });

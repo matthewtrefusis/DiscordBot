@@ -20,7 +20,12 @@ export async function handleModalSubmit(
     return ephemeralMessage("This form can only be submitted inside a server.");
   }
 
-  if (customId === "ticket:modal") {
+  const ticketModalMatch =
+    customId === "ticket:modal"
+      ? ["ticket:modal", "general"]
+      : /^ticket:modal:([a-z0-9-]{1,24})$/.exec(customId);
+  if (ticketModalMatch) {
+    const category = ticketModalMatch[1] ?? "general";
     const subject = getModalFieldValue(ctx.interaction, "subject");
     const details = getModalFieldValue(ctx.interaction, "details");
     const appId =
@@ -40,6 +45,7 @@ export async function handleModalSubmit(
             openerTag: ctx.userTag,
             subject: subject || "Support Request",
             details: details || undefined,
+            category,
           });
           await sendInteractionFollowup(appId, token, {
             content: result.ok

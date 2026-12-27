@@ -15,9 +15,13 @@ interface StreamRow {
   custom_template: string | null;
   notify_live: number;
   notify_videos: number;
+  exclude_shorts: number;
+  edit_on_offline: number;
   paused: number;
   last_live_id: string | null;
   last_video_id: string | null;
+  last_alert_channel_id: string | null;
+  last_alert_message_id: string | null;
   last_checked_at: number | null;
   created_at: number;
 }
@@ -37,9 +41,13 @@ function mapRow(row: StreamRow): StreamSource {
     customTemplate: row.custom_template,
     notifyLive: row.notify_live === 1,
     notifyVideos: row.notify_videos === 1,
+    excludeShorts: row.exclude_shorts === 1,
+    editOnOffline: row.edit_on_offline !== 0,
     paused: row.paused === 1,
     lastLiveId: row.last_live_id,
     lastVideoId: row.last_video_id,
+    lastAlertChannelId: row.last_alert_channel_id ?? null,
+    lastAlertMessageId: row.last_alert_message_id ?? null,
     lastCheckedAt: row.last_checked_at,
     createdAt: row.created_at,
   };
@@ -92,6 +100,8 @@ export interface CreateStreamSourceInput {
   customTemplate?: string | null;
   notifyLive: boolean;
   notifyVideos: boolean;
+  excludeShorts?: boolean;
+  editOnOffline?: boolean;
   lastLiveId?: string | null;
   lastVideoId?: string | null;
 }
@@ -115,8 +125,9 @@ export async function createStreamSource(
       `INSERT INTO stream_sources (
          id, guild_id, platform, external_id, handle, display_name, channel_url,
          uploads_playlist_id, target_channel_id, mention_role_id, custom_template,
-         notify_live, notify_videos, paused, last_live_id, last_video_id, last_checked_at, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+         notify_live, notify_videos, exclude_shorts, edit_on_offline,
+         paused, last_live_id, last_video_id, last_checked_at, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
     )
     .bind(
       id,
@@ -132,6 +143,8 @@ export async function createStreamSource(
       input.customTemplate ?? null,
       input.notifyLive ? 1 : 0,
       input.notifyVideos ? 1 : 0,
+      input.excludeShorts ? 1 : 0,
+      input.editOnOffline === false ? 0 : 1,
       input.lastLiveId ?? null,
       input.lastVideoId ?? null,
       now,
@@ -154,6 +167,8 @@ export async function updateStreamSource(
     customTemplate?: string | null;
     notifyLive?: boolean;
     notifyVideos?: boolean;
+    excludeShorts?: boolean;
+    editOnOffline?: boolean;
     paused?: boolean;
   },
 ): Promise<StreamSource | null> {
@@ -168,6 +183,8 @@ export async function updateStreamSource(
          custom_template = ?,
          notify_live = ?,
          notify_videos = ?,
+         exclude_shorts = ?,
+         edit_on_offline = ?,
          paused = ?
        WHERE guild_id = ? AND id = ?`,
     )
@@ -177,6 +194,8 @@ export async function updateStreamSource(
       patch.customTemplate !== undefined ? patch.customTemplate : existing.customTemplate,
       (patch.notifyLive ?? existing.notifyLive) ? 1 : 0,
       (patch.notifyVideos ?? existing.notifyVideos) ? 1 : 0,
+      (patch.excludeShorts ?? existing.excludeShorts) ? 1 : 0,
+      (patch.editOnOffline ?? existing.editOnOffline) ? 1 : 0,
       (patch.paused ?? existing.paused) ? 1 : 0,
       guildId,
       id,
@@ -192,16 +211,29 @@ export async function updateStreamPollState(
   state: {
     lastLiveId: string | null;
     lastVideoId: string | null;
+    lastAlertChannelId?: string | null;
+    lastAlertMessageId?: string | null;
     lastCheckedAt: number;
   },
 ): Promise<void> {
   await db
     .prepare(
       `UPDATE stream_sources
-       SET last_live_id = ?, last_video_id = ?, last_checked_at = ?
+       SET last_live_id = ?,
+           last_video_id = ?,
+           last_alert_channel_id = ?,
+           last_alert_message_id = ?,
+           last_checked_at = ?
        WHERE id = ?`,
     )
-    .bind(state.lastLiveId, state.lastVideoId, state.lastCheckedAt, id)
+    .bind(
+      state.lastLiveId,
+      state.lastVideoId,
+      state.lastAlertChannelId ?? null,
+      state.lastAlertMessageId ?? null,
+      state.lastCheckedAt,
+      id,
+    )
     .run();
 }
 

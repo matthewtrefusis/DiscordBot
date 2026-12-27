@@ -227,7 +227,7 @@ describe("Discord Interactions Router", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith("/users/@me")) {
-        return Response.json({ id: "900000000000000000", username: "PulseBot" });
+        return Response.json({ id: "900000000000000000", username: "Matthew's Bot" });
       }
       if (url.endsWith(`/channels/${CATEGORY_ID}`)) {
         return Response.json({ id: CATEGORY_ID, type: 4, guild_id: GUILD_ID, permission_overwrites: [] });
@@ -280,7 +280,7 @@ describe("Discord Interactions Router", () => {
     await waitOnExecutionContext(btnCtx);
     const modalJson = (await btnRes.json()) as { type: number; data: { custom_id: string } };
     expect(modalJson.type).toBe(9);
-    expect(modalJson.data.custom_id).toBe("ticket:modal");
+    expect(modalJson.data.custom_id).toBe("ticket:modal:general");
 
     // 2. Submit modal -> creates ticket channel + D1 row
     const subCtx = createExecutionContext();
@@ -523,5 +523,352 @@ describe("Discord Interactions Router", () => {
     const ctxMenuJson = (await ctxMenuRes.json()) as { type: number; data: { custom_id: string } };
     expect(ctxMenuJson.type).toBe(9);
     expect(ctxMenuJson.data.custom_id).toBe(`report:modal:${CHANNEL_ID}:123456789012345678:${TARGET_ID}`);
+  });
+
+  it("creates native Discord polls via /poll with zero D1 writes and respects module toggles", async () => {
+    const { privateKey, publicKeyHex } = await generateEd25519Keypair();
+    const testEnv = makeEnv(publicKeyHex);
+
+    const ticketsBefore = await testEnv.DB.prepare("SELECT COUNT(*) as c FROM tickets").first<{ c: number }>();
+    const postsBefore = await testEnv.DB.prepare("SELECT COUNT(*) as c FROM scheduled_announcements").first<{ c: number }>();
+
+    const pollCtx = createExecutionContext();
+    const pollRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 2,
+          guild_id: GUILD_ID,
+          channel_id: CHANNEL_ID,
+          member: { user: { id: USER_ID, username: "alice" }, permissions: "0", roles: [] },
+          data: {
+            type: 1,
+            name: "poll",
+            options: [
+              { name: "question", type: 3, value: "Next stream game?" },
+              { name: "options", type: 3, value: "Minecraft, Valorant, Elden Ring" },
+              { name: "hours", type: 4, value: 48 },
+              { name: "multiselect", type: 5, value: true },
+            ],
+          },
+        },
+        privateKey,
+      ),
+      testEnv,
+      pollCtx,
+    );
+    await waitOnExecutionContext(pollCtx);
+    const pollJson = (await pollRes.json()) as {
+      type: number;
+      data: {
+        poll: {
+          question: { text: string };
+          answers: Array<{ answer_id: number; poll_media: { text: string } }>;
+          duration: number;
+          allow_multiselect: boolean;
+        };
+      };
+    };
+    expect(pollJson.type).toBe(4);
+    expect(pollJson.data.poll.question.text).toBe("Next stream game?");
+    expect(pollJson.data.poll.answers.map((a) => a.poll_media.text)).toEqual([
+      "Minecraft",
+      "Valorant",
+      "Elden Ring",
+    ]);
+    expect(pollJson.data.poll.duration).toBe(48);
+    expect(pollJson.data.poll.allow_multiselect).toBe(true);
+
+    // Zero D1 rows written by /poll
+    const ticketsCount = await testEnv.DB.prepare("SELECT COUNT(*) as c FROM tickets").first<{ c: number }>();
+    const postsCount = await testEnv.DB.prepare("SELECT COUNT(*) as c FROM scheduled_announcements").first<{ c: number }>();
+    expect(ticketsCount?.c).toBe(ticketsBefore?.c);
+    expect(postsCount?.c).toBe(postsBefore?.c);
+
+    // Disabled polls module rejects cleanly
+    await upsertGuildConfig(testEnv.DB, GUILD_ID, { modules: { polls: false } });
+    const disCtx = createExecutionContext();
+    const disRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 2,
+          guild_id: GUILD_ID,
+          channel_id: CHANNEL_ID,
+          member: { user: { id: USER_ID, username: "alice" }, permissions: "0", roles: [] },
+          data: {
+            type: 1,
+            name: "poll",
+            options: [
+              { name: "question", type: 3, value: "Test?" },
+              { name: "options", type: 3, value: "Yes, No" },
+            ],
+          },
+        },
+        privateKey,
+      ),
+      testEnv,
+      disCtx,
+    );
+    await waitOnExecutionContext(disCtx);
+    expect(((await disRes.json()) as { data: { content: string } }).data.content).toContain("disabled");
+  });
+
+  it("handles multi-category stateless ticket buttons (ticket:open:appeal -> ticket-appeal-alice)", async () => {
+    const { privateKey, publicKeyHex } = await generateEd25519Keypair();
+    const testEnv = makeEnv(publicKeyHex);
+    await upsertGuildConfig(testEnv.DB, GUILD_ID, {
+      ticketCategoryId: CATEGORY_ID,
+      ticketLogChannelId: LOG_CHANNEL_ID,
+    });
+
+    let createdChannelName = "";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/users/@me")) {
+        return Response.json({ id: "900000000000000000", username: "Matthew's Bot" });
+      }
+      if (url.endsWith(`/channels/${CATEGORY_ID}`)) {
+        return Response.json({ id: CATEGORY_ID, type: 4, guild_id: GUILD_ID, permission_overwrites: [] });
+      }
+      if (url.endsWith(`/guilds/${GUILD_ID}/channels`) && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { name: string };
+        createdChannelName = body.name;
+        return Response.json({ id: "700000000000000009", type: 0 });
+      }
+      return Response.json({ id: "ok" });
+    });
+
+    const btnCtx = createExecutionContext();
+    const btnRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: CHANNEL_ID,
+          member: { user: { id: USER_ID, username: "alice" }, permissions: "0", roles: [] },
+          data: { custom_id: "ticket:open:appeal" },
+        },
+        privateKey,
+      ),
+      testEnv,
+      btnCtx,
+    );
+    await waitOnExecutionContext(btnCtx);
+    const modalJson = (await btnRes.json()) as { type: number; data: { custom_id: string } };
+    expect(modalJson.type).toBe(9);
+    expect(modalJson.data.custom_id).toBe("ticket:modal:appeal");
+
+    const subCtx = createExecutionContext();
+    await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 5,
+          application_id: "999999999999999999",
+          token: "tok-appeal",
+          guild_id: GUILD_ID,
+          channel_id: CHANNEL_ID,
+          member: { user: { id: USER_ID, username: "alice" }, permissions: "0", roles: [] },
+          data: {
+            custom_id: "ticket:modal:appeal",
+            components: [
+              { type: 1, components: [{ type: 4, custom_id: "subject", value: "Timeout Review" }] },
+              { type: 1, components: [{ type: 4, custom_id: "details", value: "Please review" }] },
+            ],
+          },
+        },
+        privateKey,
+      ),
+      testEnv,
+      subCtx,
+    );
+    await waitOnExecutionContext(subCtx);
+
+    expect(createdChannelName).toBe("ticket-appeal-alice");
+    const row = await testEnv.DB.prepare("SELECT subject FROM tickets WHERE channel_id = ?")
+      .bind("700000000000000009")
+      .first<{ subject: string }>();
+    expect(row?.subject).toBe("[Appeal] Timeout Review");
+  });
+
+  it("interpolates {user}, {username}, {channel}, and {server} in custom commands", async () => {
+    const { privateKey, publicKeyHex } = await generateEd25519Keypair();
+    const testEnv = makeEnv(publicKeyHex);
+
+    await createCustomCommand(testEnv.DB, {
+      guildId: GUILD_ID,
+      name: "welcome",
+      description: "Welcome message",
+      responseType: "text",
+      responseContent: "Welcome {user} ({username}) to {server} in {channel}!",
+      embed: null,
+      ephemeral: false,
+      discordCommandId: "555666777888999000",
+    });
+
+    await createCustomCommand(testEnv.DB, {
+      guildId: GUILD_ID,
+      name: "serverinfo",
+      description: "Server info",
+      responseType: "text",
+      responseContent: "You are in {server} ({channel}).",
+      embed: null,
+      ephemeral: true,
+      discordCommandId: "555666777888999001",
+    });
+
+    const ctx1 = createExecutionContext();
+    const res1 = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 2,
+          guild_id: GUILD_ID,
+          channel_id: CHANNEL_ID,
+          guild: { name: "Creator Lounge" },
+          member: { user: { id: USER_ID, username: "alice", global_name: "Alice" }, permissions: "0", roles: [] },
+          data: { type: 1, name: "welcome" },
+        },
+        privateKey,
+      ),
+      testEnv,
+      ctx1,
+    );
+    await waitOnExecutionContext(ctx1);
+    const json1 = (await res1.json()) as {
+      data: { content: string; allowed_mentions: { parse: string[]; users?: string[] } };
+    };
+    expect(json1.data.content).toBe(`Welcome <@${USER_ID}> (Alice) to Creator Lounge in <#${CHANNEL_ID}>!`);
+    expect(json1.data.allowed_mentions).toEqual({ parse: [], users: [USER_ID] });
+
+    const ctx2 = createExecutionContext();
+    const res2 = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 2,
+          guild_id: GUILD_ID,
+          channel_id: CHANNEL_ID,
+          guild: { name: "Creator Lounge" },
+          member: { user: { id: USER_ID, username: "alice" }, permissions: "0", roles: [] },
+          data: { type: 1, name: "serverinfo" },
+        },
+        privateKey,
+      ),
+      testEnv,
+      ctx2,
+    );
+    await waitOnExecutionContext(ctx2);
+    const json2 = (await res2.json()) as {
+      data: { content: string; allowed_mentions: { parse: string[]; users?: string[] } };
+    };
+    expect(json2.data.content).toBe(`You are in Creator Lounge (<#${CHANNEL_ID}>).`);
+    expect(json2.data.allowed_mentions).toEqual({ parse: [] });
+  });
+
+  it("DMs moderated members with appeal link on /mod warn and still kicks if DM fails with 403", async () => {
+    const { privateKey, publicKeyHex } = await generateEd25519Keypair();
+    const testEnv = makeEnv(publicKeyHex);
+
+    await upsertGuildConfig(testEnv.DB, GUILD_ID, {
+      modDmEnabled: true,
+      modAppealUrl: "https://example.com/appeal",
+    });
+
+    let failDm = false;
+    let dmPayload: { components?: Array<{ components?: Array<{ label?: string; url?: string }> }> } | null = null;
+    let kickCalled = false;
+    let followupText = "";
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/users/@me/channels") && init?.method === "POST") {
+        if (failDm) return Response.json({ message: "Cannot send messages to this user" }, { status: 403 });
+        return Response.json({ id: "dm-channel-1" });
+      }
+      if (url.endsWith("/channels/dm-channel-1/messages") && init?.method === "POST") {
+        dmPayload = JSON.parse(String(init.body));
+        return Response.json({ id: "dm-msg-1" });
+      }
+      if (url.endsWith(`/guilds/${GUILD_ID}/members/${TARGET_ID}`) && init?.method === "DELETE") {
+        kickCalled = true;
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes("/webhooks/999999999999999999/tok-kick") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { content: string };
+        followupText = body.content;
+        return Response.json({ id: "fu-1" });
+      }
+      return Response.json({ id: "ok" });
+    });
+
+    // /mod warn sends DM with Submit Appeal link button
+    const warnCtx = createExecutionContext();
+    const warnRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 2,
+          guild_id: GUILD_ID,
+          channel_id: CHANNEL_ID,
+          guild: { name: "Creator Lounge" },
+          member: {
+            user: { id: USER_ID, username: "mod" },
+            permissions: (1n << 40n).toString(),
+            roles: [],
+          },
+          data: {
+            type: 1,
+            name: "mod",
+            options: [{ type: 1, name: "warn", options: [{ name: "user", value: TARGET_ID }, { name: "reason", value: "Warning test" }] }],
+          },
+        },
+        privateKey,
+      ),
+      testEnv,
+      warnCtx,
+    );
+    await waitOnExecutionContext(warnCtx);
+    expect(((await warnRes.json()) as { data: { content: string } }).data.content).toContain("Case #2");
+    expect(dmPayload?.components?.[0]?.components?.[0]).toMatchObject({
+      label: "Submit Appeal",
+      url: "https://example.com/appeal",
+    });
+
+    // /mod kick proceeds cleanly even when DM returns 403
+    failDm = true;
+    const kickCtx = createExecutionContext();
+    const kickRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 2,
+          application_id: "999999999999999999",
+          token: "tok-kick",
+          guild_id: GUILD_ID,
+          channel_id: CHANNEL_ID,
+          guild: { name: "Creator Lounge" },
+          member: {
+            user: { id: USER_ID, username: "mod" },
+            permissions: (1n << 1n).toString(), // KICK_MEMBERS
+            roles: [],
+          },
+          data: {
+            type: 1,
+            name: "mod",
+            options: [{ type: 1, name: "kick", options: [{ name: "user", value: TARGET_ID }, { name: "reason", value: "Closed DMs" }] }],
+          },
+        },
+        privateKey,
+      ),
+      testEnv,
+      kickCtx,
+    );
+    await waitOnExecutionContext(kickCtx);
+    expect(kickRes.status).toBe(200);
+    expect(kickCalled).toBe(true);
+    expect(followupText).toContain("Kicked");
   });
 });

@@ -35,17 +35,29 @@ export async function handleComponentInteraction(
     return ephemeralMessage("This button can only be used in a server.");
   }
 
-  // Stateless ticket panel opener -> launches modal
-  if (customId === "ticket:open") {
+  // Stateless ticket panel opener -> launches modal (supports optional category slug)
+  const openMatch =
+    customId === "ticket:open"
+      ? ["ticket:open", "general"]
+      : /^ticket:open:([a-z0-9-]{1,24})$/.exec(customId);
+  if (openMatch) {
+    const category = openMatch[1] ?? "general";
     const config = await getGuildConfig(ctx.env.DB, ctx.guildId);
     if (!config.modules.tickets) {
       return ephemeralMessage("Support tickets are currently disabled.");
     }
+    const categoryTitle =
+      category === "general"
+        ? "Support"
+        : category
+            .split("-")
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+            .join(" ");
     return Response.json({
       type: 9,
       data: {
-        custom_id: "ticket:modal",
-        title: "Open a Support Ticket",
+        custom_id: `ticket:modal:${category}`,
+        title: `Open ${categoryTitle} Ticket`.slice(0, 45),
         components: [
           {
             type: 1,

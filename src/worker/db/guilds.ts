@@ -27,6 +27,8 @@ interface GuildConfigRow {
   stream_default_channel_id: string | null;
   stream_default_role_id: string | null;
   stream_default_template: string | null;
+  mod_dm_enabled: number;
+  mod_appeal_url: string | null;
   modules_json: string;
   updated_at: number;
 }
@@ -43,6 +45,7 @@ function parseModules(raw: string): ModuleToggles {
       rolePanels: typeof parsed.rolePanels === "boolean" ? parsed.rolePanels : DEFAULT_MODULES.rolePanels,
       faqs: typeof parsed.faqs === "boolean" ? parsed.faqs : DEFAULT_MODULES.faqs,
       customCommands: typeof parsed.customCommands === "boolean" ? parsed.customCommands : DEFAULT_MODULES.customCommands,
+      polls: typeof parsed.polls === "boolean" ? parsed.polls : DEFAULT_MODULES.polls,
     };
   } catch {
     return { ...DEFAULT_MODULES };
@@ -69,6 +72,8 @@ export async function getGuildConfig(
       streamDefaultChannelId: null,
       streamDefaultRoleId: null,
       streamDefaultTemplate: null,
+      modDmEnabled: false,
+      modAppealUrl: null,
       modules: { ...DEFAULT_MODULES },
       updatedAt: 0,
     };
@@ -84,6 +89,8 @@ export async function getGuildConfig(
     streamDefaultChannelId: row.stream_default_channel_id,
     streamDefaultRoleId: row.stream_default_role_id,
     streamDefaultTemplate: row.stream_default_template,
+    modDmEnabled: row.mod_dm_enabled === 1,
+    modAppealUrl: row.mod_appeal_url ?? null,
     modules: parseModules(row.modules_json),
     updatedAt: row.updated_at,
   };
@@ -98,6 +105,8 @@ export interface GuildConfigPatch {
   streamDefaultChannelId?: string | null;
   streamDefaultRoleId?: string | null;
   streamDefaultTemplate?: string | null;
+  modDmEnabled?: boolean;
+  modAppealUrl?: string | null;
   modules?: Partial<ModuleToggles>;
 }
 
@@ -107,6 +116,13 @@ export async function upsertGuildConfig(
   patch: GuildConfigPatch,
 ): Promise<GuildConfig> {
   const current = await getGuildConfig(db, guildId);
+  const appealUrl =
+    patch.modAppealUrl !== undefined
+      ? patch.modAppealUrl && patch.modAppealUrl.trim().length > 0
+        ? patch.modAppealUrl.trim()
+        : null
+      : current.modAppealUrl;
+
   const next: GuildConfig = {
     guildId,
     modLogChannelId:
@@ -131,6 +147,9 @@ export async function upsertGuildConfig(
       patch.streamDefaultTemplate !== undefined
         ? patch.streamDefaultTemplate
         : current.streamDefaultTemplate,
+    modDmEnabled:
+      patch.modDmEnabled !== undefined ? patch.modDmEnabled : current.modDmEnabled,
+    modAppealUrl: appealUrl,
     modules: {
       ...current.modules,
       ...(patch.modules ?? {}),
@@ -144,8 +163,8 @@ export async function upsertGuildConfig(
          guild_id, mod_log_channel_id, reports_channel_id,
          ticket_category_id, ticket_staff_role_id, ticket_log_channel_id,
          stream_default_channel_id, stream_default_role_id, stream_default_template,
-         modules_json, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         mod_dm_enabled, mod_appeal_url, modules_json, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(guild_id) DO UPDATE SET
          mod_log_channel_id = excluded.mod_log_channel_id,
          reports_channel_id = excluded.reports_channel_id,
@@ -155,6 +174,8 @@ export async function upsertGuildConfig(
          stream_default_channel_id = excluded.stream_default_channel_id,
          stream_default_role_id = excluded.stream_default_role_id,
          stream_default_template = excluded.stream_default_template,
+         mod_dm_enabled = excluded.mod_dm_enabled,
+         mod_appeal_url = excluded.mod_appeal_url,
          modules_json = excluded.modules_json,
          updated_at = excluded.updated_at`,
     )
@@ -168,6 +189,8 @@ export async function upsertGuildConfig(
       next.streamDefaultChannelId,
       next.streamDefaultRoleId,
       next.streamDefaultTemplate,
+      next.modDmEnabled ? 1 : 0,
+      next.modAppealUrl,
       JSON.stringify(next.modules),
       next.updatedAt,
     )

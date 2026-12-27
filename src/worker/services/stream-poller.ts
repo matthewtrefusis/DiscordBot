@@ -7,7 +7,7 @@ import { getAppState, setAppState } from "../db/app-state";
 import { getGuildConfig } from "../db/guilds";
 import { listActiveStreamSources, updateStreamPollState } from "../db/streams";
 import type { AppEnv } from "../env";
-import { sendChannelMessage } from "../lib/discord-api";
+import { editChannelMessage, sendChannelMessage } from "../lib/discord-api";
 import { renderStreamAlertTemplate } from "../lib/discord-format";
 import { errorMessage, logError, logInfo } from "../lib/logger";
 
@@ -139,10 +139,21 @@ interface StreamActivity {
     title: string;
     url: string;
     createdAt?: number;
+    durationSeconds?: number;
     isLive: boolean;
     isLiveArchive: boolean;
     streamId?: string;
   }>;
+}
+
+export function parseIsoDurationSeconds(iso: string | undefined): number | null {
+  if (!iso) return null;
+  const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(iso);
+  if (!match) return null;
+  const hours = match[1] ? Number(match[1]) : 0;
+  const minutes = match[2] ? Number(match[2]) : 0;
+  const seconds = match[3] ? Number(match[3]) : 0;
+  return hours * 3600 + minutes * 60 + seconds;
 }
 
 async function readJson<T>(response: Response, label: string): Promise<T> {
@@ -218,21 +229,25 @@ async function fetchYouTubeActivity(
   }
 
   const videosUrl = new URL("https://www.googleapis.com/youtube/v3/videos");
-  videosUrl.searchParams.set("part", "snippet,liveStreamingDetails");
+  videosUrl.searchParams.set("part", "snippet,liveStreamingDetails,contentDetails");
   videosUrl.searchParams.set("id", entries.map((e) => e.id).join(","));
   videosUrl.searchParams.set("key", apiKey);
 
-  const videosData = await readJson<{
-    items?: Array<{
-      id?: string;
-      snippet?: { title?: string; liveBroadcastContent?: string };
-      liveStreamingDetails?: Record<string, unknown>;
-    }>;
-  }>(await fetch(videosUrl), "YouTube videos");
+  type YouTubeVideoItem = {
+    id?: string;
+    snippet?: { title?: string; liveBroadcastContent?: string };
+    contentDetails?: { duration?: string };
+    liveStreamingDetails?: Record<string, unknown>;
+  };
+
+  const videosData = await readJson<{ items?: YouTubeVideoItem[] }>(
+    await fetch(videosUrl),
+    "YouTube videos",
+  );
 
   const byId = new Map(
     (videosData.items ?? [])
-      .filter((item): item is { id: string; snippet?: { title?: string; liveBroadcastContent?: string }; liveStreamingDetails?: Record<string, unknown> } => typeof item.id === "string")
+      .filter((item): item is YouTubeVideoItem & { id: string } => typeof item.id === "string")
       .map((item) => [item.id, item]),
   );
 
@@ -241,11 +256,13 @@ async function fetchYouTubeActivity(
     const item = byId.get(entry.id);
     const title = item?.snippet?.title;
     if (!item || !title) continue;
+    const durationSeconds = parseIsoDurationSeconds(item.contentDetails?.duration);
     videos.push({
       id: entry.id,
       title,
       url: `https://www.youtube.com/watch?v=${encodeURIComponent(entry.id)}`,
       createdAt: entry.createdAt,
+      ...(durationSeconds !== null ? { durationSeconds } : {}),
       isLive: item.snippet?.liveBroadcastContent === "live",
       isLiveArchive: Boolean(item.liveStreamingDetails),
     });
@@ -561,6 +578,39 @@ export async function sendStreamTestAlert(
   return targetChannelId;
 }
 
+export function buildStreamEndedPayload(
+  source: Pick<StreamSource, "platform" | "displayName" | "channelUrl">,
+): Record<string, unknown> {
+  const platformLabel = source.platform === "youtube" ? "YouTube" : "Twitch";
+  return {
+    content: "",
+    embeds: [
+      {
+        author: { name: `STREAM ENDED · ${platformLabel.toUpperCase()}` },
+        title: `${source.displayName} is now offline`,
+        url: source.channelUrl,
+        description: "Thanks for watching! Check the channel for VODs and future streams.",
+        color: 0x64748b,
+        timestamp: new Date().toISOString(),
+      },
+    ],
+    components: [
+      {
+        type: 1,
+        components: [
+          {
+            type: 2,
+            style: 5,
+            label: `Visit ${platformLabel}`,
+            url: source.channelUrl,
+          },
+        ],
+      },
+    ],
+    allowed_mentions: { parse: [] },
+  };
+}
+
 export async function processStreamPolls(
   env: AppEnv,
   scheduledTime: number,
@@ -609,10 +659,12 @@ export async function processStreamPolls(
       checked += 1;
       let nextLiveId = source.lastLiveId;
       let nextVideoId = source.lastVideoId;
+      let nextAlertChannelId = source.lastAlertChannelId;
+      let nextAlertMessageId = source.lastAlertMessageId;
 
       if (activity.liveStream && activity.liveStream.id !== source.lastLiveId) {
         if (source.notifyLive) {
-          await sendChannelMessage(
+          const posted = await sendChannelMessage(
             env.DISCORD_BOT_TOKEN,
             targetChannelId,
             buildStreamAlertPayload({
@@ -624,9 +676,32 @@ export async function processStreamPolls(
               url: activity.liveStream.url,
             }),
           );
+          nextAlertChannelId = targetChannelId;
+          nextAlertMessageId = posted?.id ?? null;
           alertsSent += 1;
         }
         nextLiveId = activity.liveStream.id;
+      } else if (
+        !activity.liveStream &&
+        source.lastAlertChannelId &&
+        source.lastAlertMessageId
+      ) {
+        if (source.editOnOffline) {
+          await editChannelMessage(
+            env.DISCORD_BOT_TOKEN,
+            source.lastAlertChannelId,
+            source.lastAlertMessageId,
+            buildStreamEndedPayload(source),
+          ).catch((err) => {
+            logError("Failed to edit ended stream alert", {
+              sourceId: source.id,
+              messageId: source.lastAlertMessageId,
+              error: errorMessage(err),
+            });
+          });
+        }
+        nextAlertChannelId = null;
+        nextAlertMessageId = null;
       }
 
       const newestVideo = activity.videos[0];
@@ -638,7 +713,14 @@ export async function processStreamPolls(
             ? Boolean(newestVideo.streamId && newestVideo.streamId === nextLiveId)
             : newestVideo.isLive || newestVideo.isLiveArchive;
 
-        if (source.notifyVideos && !isDuplicateLive) {
+        const isFilteredShort =
+          source.platform === "youtube" &&
+          source.excludeShorts &&
+          !newestVideo.isLive &&
+          newestVideo.durationSeconds !== undefined &&
+          newestVideo.durationSeconds <= 60;
+
+        if (source.notifyVideos && !isDuplicateLive && !isFilteredShort) {
           await sendChannelMessage(
             env.DISCORD_BOT_TOKEN,
             targetChannelId,
@@ -659,6 +741,8 @@ export async function processStreamPolls(
       await updateStreamPollState(env.DB, source.id, {
         lastLiveId: nextLiveId,
         lastVideoId: nextVideoId,
+        lastAlertChannelId: nextAlertChannelId,
+        lastAlertMessageId: nextAlertMessageId,
         lastCheckedAt: scheduledTime,
       });
     } catch (error) {

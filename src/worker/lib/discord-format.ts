@@ -84,32 +84,70 @@ export function renderStreamAlertTemplate(
   );
 }
 
+function formatButtonEmoji(emoji: string | undefined): Record<string, unknown> | undefined {
+  if (!emoji || emoji.trim().length === 0) return undefined;
+  const trimmed = emoji.trim();
+  const customMatch = /^<(a?):([a-zA-Z0-9_]+):(\d{17,20})>$/.exec(trimmed);
+  if (customMatch) {
+    return {
+      id: customMatch[3],
+      name: customMatch[2],
+      ...(customMatch[1] === "a" ? { animated: true } : {}),
+    };
+  }
+  return { name: trimmed };
+}
+
 export function formatTicketPanelMessage(panel: {
   title: string;
   description: string;
-  buttonLabel: string;
+  buttonLabel?: string;
+  buttons?: Array<{
+    label: string;
+    category: string;
+    emoji?: string;
+    style: 1 | 2 | 3 | 4;
+  }>;
   color: number;
 }): DiscordMessagePayload {
+  const buttons =
+    panel.buttons && panel.buttons.length > 0
+      ? panel.buttons.slice(0, 5)
+      : [
+          {
+            label: panel.buttonLabel ?? "Open Support Ticket",
+            category: "general",
+            style: DISCORD_BUTTON_STYLES.PRIMARY as 1,
+          },
+        ];
+
   return {
     embeds: [
       {
         title: panel.title,
         description: panel.description,
         color: panel.color,
-        footer: { text: "Click the button below to open a private ticket." },
+        footer: {
+          text:
+            buttons.length > 1
+              ? "Choose a category below to open a private ticket."
+              : "Click the button below to open a private ticket.",
+        },
       },
     ],
     components: [
       {
         type: 1,
-        components: [
-          {
+        components: buttons.map((btn) => {
+          const emojiObj = formatButtonEmoji(btn.emoji);
+          return {
             type: 2,
-            style: DISCORD_BUTTON_STYLES.PRIMARY,
-            label: panel.buttonLabel,
-            custom_id: "ticket:open",
-          },
-        ],
+            style: btn.style,
+            label: btn.label,
+            custom_id: `ticket:open:${btn.category}`,
+            ...(emojiObj ? { emoji: emojiObj } : {}),
+          };
+        }),
       },
     ],
     allowed_mentions: { parse: [] },

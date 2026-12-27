@@ -22,6 +22,16 @@ import { EmptyState } from "../components/EmptyState";
 
 type Tab = "roles" | "faqs" | "commands";
 
+const COMMAND_VARIABLES = ["{user}", "{username}", "{channel}", "{server}"] as const;
+
+function resolveCommandPreview(text: string): string {
+  return text
+    .replaceAll("{user}", "@Matthew")
+    .replaceAll("{username}", "Matthew")
+    .replaceAll("{channel}", "#general")
+    .replaceAll("{server}", "Creator Lounge");
+}
+
 export function CommunityToolsPage({
   guildId,
   meta,
@@ -545,6 +555,24 @@ export function CommunityToolsPage({
                 <div className="field">
                   <label className="field-label">Reply Content</label>
                   <textarea className="textarea" value={cmdContent} onChange={(e) => setCmdContent(e.target.value)} required />
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+                    <span className="field-hint">Variables:</span>
+                    {COMMAND_VARIABLES.map((token) => (
+                      <button
+                        key={token}
+                        type="button"
+                        className="btn btn-ghost btn-sm mono"
+                        style={{ border: "1px solid var(--border-subtle)", padding: "2px 8px", fontSize: 12 }}
+                        onClick={() =>
+                          setCmdContent((prev) =>
+                            prev ? `${prev}${prev.endsWith(" ") ? "" : " "}${token}` : token,
+                          )
+                        }
+                      >
+                        {token}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 <div className="stack-sm">
@@ -555,6 +583,27 @@ export function CommunityToolsPage({
                   <div className="field">
                     <label className="field-label">Embed Description</label>
                     <textarea className="textarea" value={cmdEmbed.description ?? ""} onChange={(e) => setCmdEmbed({ ...cmdEmbed, description: e.target.value })} />
+                    <div className="row" style={{ gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+                      <span className="field-hint">Variables:</span>
+                      {COMMAND_VARIABLES.map((token) => (
+                        <button
+                          key={token}
+                          type="button"
+                          className="btn btn-ghost btn-sm mono"
+                          style={{ border: "1px solid var(--border-subtle)", padding: "2px 8px", fontSize: 12 }}
+                          onClick={() =>
+                            setCmdEmbed((prev) => ({
+                              ...prev,
+                              description: prev.description
+                                ? `${prev.description}${prev.description.endsWith(" ") ? "" : " "}${token}`
+                                : token,
+                            }))
+                          }
+                        >
+                          {token}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}
@@ -573,9 +622,28 @@ export function CommunityToolsPage({
             <div className="card stack-sm">
               <h2 className="card-title">Live Preview</h2>
               <DiscordPreview
-                content={cmdType === "text" ? cmdContent || "Type a response…" : undefined}
-                embed={cmdType === "embed" ? cmdEmbed : undefined}
+                content={
+                  cmdType === "text"
+                    ? cmdContent
+                      ? resolveCommandPreview(cmdContent)
+                      : "Type a response…"
+                    : undefined
+                }
+                embed={
+                  cmdType === "embed"
+                    ? {
+                        ...cmdEmbed,
+                        title: cmdEmbed.title ? resolveCommandPreview(cmdEmbed.title) : cmdEmbed.title,
+                        description: cmdEmbed.description
+                          ? resolveCommandPreview(cmdEmbed.description)
+                          : cmdEmbed.description,
+                      }
+                    : undefined
+                }
               />
+              <span className="field-hint">
+                Preview resolves variables with sample values (<code>@Matthew</code>, <code>Matthew</code>, <code>#general</code>, <code>Creator Lounge</code>).
+              </span>
             </div>
           </div>
 

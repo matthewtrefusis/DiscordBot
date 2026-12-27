@@ -31,6 +31,7 @@ export const moduleTogglesSchema = z.object({
   rolePanels: z.boolean().optional(),
   faqs: z.boolean().optional(),
   customCommands: z.boolean().optional(),
+  polls: z.boolean().optional(),
 });
 
 export const guildConfigUpdateSchema = z.object({
@@ -42,6 +43,8 @@ export const guildConfigUpdateSchema = z.object({
   streamDefaultChannelId: nullableSnowflakeSchema,
   streamDefaultRoleId: nullableSnowflakeSchema,
   streamDefaultTemplate: z.string().trim().max(1000).nullable().optional(),
+  modDmEnabled: z.boolean().optional(),
+  modAppealUrl: httpsUrlSchema.or(z.literal("")).nullable().optional(),
   modules: moduleTogglesSchema.optional(),
 });
 
@@ -55,6 +58,8 @@ export const streamSourceCreateSchema = z.object({
   customTemplate: z.string().trim().max(1000).nullable().optional(),
   notifyLive: z.boolean().optional().default(true),
   notifyVideos: z.boolean().optional().default(true),
+  excludeShorts: z.boolean().optional().default(false),
+  editOnOffline: z.boolean().optional().default(true),
 });
 
 export const streamSourceUpdateSchema = z.object({
@@ -63,6 +68,8 @@ export const streamSourceUpdateSchema = z.object({
   customTemplate: z.string().trim().max(1000).nullable().optional(),
   notifyLive: z.boolean().optional(),
   notifyVideos: z.boolean().optional(),
+  excludeShorts: z.boolean().optional(),
+  editOnOffline: z.boolean().optional(),
   paused: z.boolean().optional(),
 });
 
@@ -146,13 +153,30 @@ export const scheduleAnnouncementSchema = z
     },
   );
 
-export const ticketPanelDeploySchema = z.object({
-  channelId: snowflakeSchema,
-  title: z.string().trim().min(1).max(200),
-  description: z.string().trim().min(1).max(2000),
-  buttonLabel: z.string().trim().min(1).max(80).default("Open Support Ticket"),
-  color: z.number().int().min(0).max(0xffffff).default(0x6366f1),
+export const ticketPanelButtonSchema = z.object({
+  label: z.string().trim().min(1, "Button label is required.").max(80),
+  category: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]{1,24}$/, "Category must be lowercase letters, numbers, or hyphens."),
+  emoji: z.string().trim().max(32).optional(),
+  style: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).default(1),
 });
+
+export const ticketPanelDeploySchema = z
+  .object({
+    channelId: snowflakeSchema,
+    title: z.string().trim().min(1).max(200),
+    description: z.string().trim().min(1).max(2000),
+    buttonLabel: z.string().trim().min(1).max(80).optional(),
+    buttons: z.array(ticketPanelButtonSchema).min(1).max(5).optional(),
+    color: z.number().int().min(0).max(0xffffff).default(0x6366f1),
+  })
+  .refine(
+    (panel) => Boolean((panel.buttons && panel.buttons.length > 0) || panel.buttonLabel),
+    { message: "Provide at least one ticket button.", path: ["buttons"] },
+  );
 
 export const reportStatusSchema = z.enum([
   "open",
@@ -249,3 +273,12 @@ export const customCommandUpsertSchema = z
       path: ["responseContent"],
     },
   );
+
+export const guildBackupImportSchema = z.object({
+  version: z.literal(2),
+  exportedAt: z.string().optional(),
+  config: guildConfigUpdateSchema.optional(),
+  faqs: z.array(faqUpsertSchema).max(50).optional(),
+  rolePanels: z.array(rolePanelCreateSchema).max(10).optional(),
+  customCommands: z.array(customCommandUpsertSchema).max(25).optional(),
+});

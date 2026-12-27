@@ -7,6 +7,7 @@ export interface ModuleToggles {
   rolePanels: boolean;
   faqs: boolean;
   customCommands: boolean;
+  polls: boolean;
 }
 
 export type ModuleKey = keyof ModuleToggles;
@@ -21,6 +22,8 @@ export interface GuildConfig {
   streamDefaultChannelId: string | null;
   streamDefaultRoleId: string | null;
   streamDefaultTemplate: string | null;
+  modDmEnabled: boolean;
+  modAppealUrl: string | null;
   modules: ModuleToggles;
   updatedAt: number;
 }
@@ -41,9 +44,13 @@ export interface StreamSource {
   customTemplate: string | null;
   notifyLive: boolean;
   notifyVideos: boolean;
+  excludeShorts: boolean;
+  editOnOffline: boolean;
   paused: boolean;
   lastLiveId: string | null;
   lastVideoId: string | null;
+  lastAlertChannelId: string | null;
+  lastAlertMessageId: string | null;
   lastCheckedAt: number | null;
   createdAt: number;
 }
@@ -279,4 +286,52 @@ export interface PruneResult {
   reports: number;
   modCases: number;
   announcements: number;
+}
+
+export interface TicketPanelButton {
+  label: string;
+  category: string;
+  emoji?: string;
+  style: RoleButtonStyle;
+}
+
+export interface HealthCheckItem {
+  id: string;
+  area: string;
+  label: string;
+  status: "ok" | "warn" | "error";
+  detail: string;
+}
+
+export interface GuildHealthResponse {
+  checkedAt: number;
+  botUserId: string;
+  checks: HealthCheckItem[];
+}
+
+export interface GuildBackupPayload {
+  version: 2;
+  exportedAt: string;
+  config: Partial<GuildConfig>;
+  faqs: Array<{
+    question: string;
+    answer: string;
+    category: string;
+    slug: string;
+  }>;
+  rolePanels: Array<{
+    channelId: string;
+    title: string;
+    description: string;
+    color: number;
+    roles: RolePanelItem[];
+  }>;
+  customCommands: Array<{
+    name: string;
+    description: string;
+    responseType: "text" | "embed";
+    responseContent: string;
+    embed: EmbedDraft | null;
+    ephemeral: boolean;
+  }>;
 }

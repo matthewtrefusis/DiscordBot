@@ -1,19 +1,26 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   CalendarClock,
+  CheckCircle2,
   Database,
+  Download,
   Radio,
   RefreshCw,
   Save,
   ShieldAlert,
+  ShieldCheck,
   Ticket,
   Trash2,
+  Upload,
+  XCircle,
 } from "lucide-react";
 import { MODULE_METADATA } from "@shared/discord-constants";
 import type {
   DiscordGuildMeta,
   GuildConfig,
+  GuildHealthResponse,
   GuildOverviewResponse,
   ModuleKey,
 } from "@shared/types";
@@ -66,6 +73,11 @@ export function OverviewPage({
   const [savingConfig, setSavingConfig] = useState(false);
   const [toggling, setToggling] = useState<ModuleKey | null>(null);
   const [pruning, setPruning] = useState(false);
+  const [health, setHealth] = useState<GuildHealthResponse | null>(null);
+  const [checkingHealth, setCheckingHealth] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleToggle = async (key: ModuleKey, nextValue: boolean) => {
     setToggling(key);
@@ -125,6 +137,70 @@ export function OverviewPage({
     }
   };
 
+  const handleRunHealthCheck = async () => {
+    setCheckingHealth(true);
+    try {
+      const result = await api.getHealth(guildId);
+      setHealth(result);
+      const errors = result.checks.filter((c) => c.status === "error").length;
+      notify(
+        errors > 0 ? "error" : "success",
+        errors > 0
+          ? `Health check found ${errors} issue(s) to fix.`
+          : "All configured bot permissions look healthy!",
+      );
+    } catch (error) {
+      notify("error", error instanceof Error ? error.message : "Health check failed.");
+    } finally {
+      setCheckingHealth(false);
+    }
+  };
+
+  const handleExportBackup = async () => {
+    setExporting(true);
+    try {
+      const backup = await api.exportBackup(guildId);
+      const blob = new Blob([JSON.stringify(backup, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `matthews-bot-backup-${guildId}.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      notify("success", "Exported server configuration backup JSON.");
+    } catch (error) {
+      notify("error", error instanceof Error ? error.message : "Export failed.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const parsed: unknown = JSON.parse(text);
+      const res = await api.importBackup(guildId, parsed);
+      await onReload();
+      notify(
+        "success",
+        `Imported config, ${res.imported.faqs} FAQ(s), ${res.imported.rolePanels} role panel(s), ${res.imported.customCommands} command(s).`,
+      );
+    } catch (error) {
+      notify(
+        "error",
+        error instanceof Error ? error.message : "Could not import backup JSON.",
+      );
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const { stats, storageFootprint, recentActivity } = overview;
   const maxBar = Math.max(storageFootprint.totalRows, 1);
 
@@ -134,7 +210,7 @@ export function OverviewPage({
         <div>
           <h1 className="page-title">Overview</h1>
           <p className="page-subtitle">
-            Toggle modules, wire core Discord channels, and keep your Cloudflare footprint minimal.
+            Toggle modules, verify Discord permissions, back up settings, and keep your Cloudflare footprint minimal.
           </p>
         </div>
         <button
@@ -188,20 +264,47 @@ export function OverviewPage({
       <section className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">Cloudflare Storage Footprint</h2>
+            <h2 className="card-title">Cloudflare Storage Footprint & Backup</h2>
             <p className="card-desc">
               Zero KV bindings · Stateless OAuth cookies · Automatic daily cleanup at 03:00 UTC.
             </p>
           </div>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={handlePrune}
-            disabled={pruning}
-          >
-            <Trash2 size={14} />
-            {pruning ? "Pruning…" : "Prune Archived Records"}
-          </button>
+          <div className="row" style={{ gap: 8 }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="sr-only"
+              onChange={(e) => void handleImportFile(e)}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleExportBackup}
+              disabled={exporting}
+            >
+              <Download size={14} />
+              {exporting ? "Exporting…" : "Export JSON"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={importing}
+            >
+              <Upload size={14} />
+              {importing ? "Importing…" : "Import JSON"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handlePrune}
+              disabled={pruning}
+            >
+              <Trash2 size={14} />
+              {pruning ? "Pruning…" : "Prune Archived"}
+            </button>
+          </div>
         </div>
 
         <div className="row-between" style={{ marginBottom: 10 }}>
@@ -254,10 +357,72 @@ export function OverviewPage({
                   background: SEGMENT_COLORS[key] ?? "#6366f1",
                 }}
               />
-              {BREAKDOWN_LABELS[key] ?? key}: <strong style={{ color: "var(--text-primary)" }}>{count}</strong>
+              {BREAKDOWN_LABELS[key] ?? key}:{" "}
+              <strong style={{ color: "var(--text-primary)" }}>{count}</strong>
             </span>
           ))}
         </div>
+      </section>
+
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">Bot Permissions & Channel Health Check</h2>
+            <p className="card-desc">
+              Live check for Attach Files, Manage Channels, and role hierarchy (zero data stored).
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleRunHealthCheck}
+            disabled={checkingHealth}
+          >
+            <ShieldCheck size={14} />
+            {checkingHealth ? "Checking…" : "Run Health Check"}
+          </button>
+        </div>
+
+        {!health ? (
+          <p className="card-desc">
+            Click <strong>Run Health Check</strong> to inspect live Discord permissions across your configured channels and role panels.
+          </p>
+        ) : (
+          <div className="grid-2">
+            {health.checks.map((check) => (
+              <div key={check.id} className="module-tile">
+                <div>
+                  <div className="row" style={{ gap: 7 }}>
+                    {check.status === "ok" ? (
+                      <CheckCircle2 size={15} color="#22c55e" />
+                    ) : check.status === "warn" ? (
+                      <AlertTriangle size={15} color="#f59e0b" />
+                    ) : (
+                      <XCircle size={15} color="#ef4444" />
+                    )}
+                    <span className="module-tile-title">{check.label}</span>
+                  </div>
+                  <div className="module-tile-desc">{check.detail}</div>
+                </div>
+                <span
+                  className={`badge ${
+                    check.status === "ok"
+                      ? "badge-success"
+                      : check.status === "warn"
+                        ? "badge-warning"
+                        : "badge-danger"
+                  }`}
+                >
+                  {check.status === "ok"
+                    ? "OK"
+                    : check.status === "warn"
+                      ? "Notice"
+                      : "Missing"}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="card">

@@ -46,6 +46,9 @@ export async function handleHelpCommand(ctx: InteractionContext): Promise<Respon
   if (!config || config.modules.faqs) {
     fields.push({ name: "Knowledge Base", value: "`/faq`", inline: false });
   }
+  if (!config || config.modules.polls) {
+    fields.push({ name: "Polls", value: "`/poll` (native Discord poll)", inline: false });
+  }
   if (customCommands.length > 0) {
     fields.push({
       name: `Custom Commands (${customCommands.length})`,
@@ -56,9 +59,9 @@ export async function handleHelpCommand(ctx: InteractionContext): Promise<Respon
 
   return embedMessage(
     {
-      title: "Bot Control Deck",
+      title: "Matthew's Bot · Control Deck",
       description:
-        "Manage stream alerts, ticket panels, embeds, role panels, FAQs, and custom slash commands from the web dashboard.",
+        "Manage stream alerts, multi-category ticket panels, embeds, role panels, FAQs, and custom slash commands from the web dashboard.",
       color: 0x6366f1,
       fields,
       footer: { text: "Modules disabled in the dashboard are hidden here." },

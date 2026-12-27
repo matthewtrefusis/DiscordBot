@@ -36,6 +36,7 @@ export const RESERVED_COMMAND_NAMES = new Set([
   "report",
   "mod",
   "faq",
+  "poll",
 ]);
 
 export const DEFAULT_STREAM_ALERT_TEMPLATE =
@@ -53,18 +54,19 @@ export const DEFAULT_MODULES = {
   rolePanels: true,
   faqs: true,
   customCommands: true,
+  polls: true,
 } as const;
 
 export const MODULE_METADATA = [
   {
     key: "streams",
     label: "Stream & Video Alerts",
-    description: "YouTube & Twitch live notifications and new upload alerts.",
+    description: "YouTube & Twitch live notifications, Shorts filter & offline edits.",
   },
   {
     key: "tickets",
     label: "Support Tickets",
-    description: "Stateless button panels, private channels, claim/close & Discord .md transcripts.",
+    description: "Multi-category stateless panels, private channels & Discord .md transcripts.",
   },
   {
     key: "reports",
@@ -74,12 +76,12 @@ export const MODULE_METADATA = [
   {
     key: "moderation",
     label: "Moderation & Cases",
-    description: "Warn, timeout, kick, ban, unban, purge, and 30-day rolling case log.",
+    description: "Warn, timeout, kick, ban, unban, purge, optional DMs & 30-day case log.",
   },
   {
     key: "embeds",
     label: "Embed Composer",
-    description: "Rich embed builder with instant posting and auto-cleaned scheduled queue.",
+    description: "Rich embed builder with templates, instant send & auto-cleaned queue.",
   },
   {
     key: "rolePanels",
@@ -94,7 +96,12 @@ export const MODULE_METADATA = [
   {
     key: "customCommands",
     label: "Custom Commands",
-    description: "Create native per-server slash commands with text or embed replies.",
+    description: "Native per-server slash commands with dynamic variables.",
+  },
+  {
+    key: "polls",
+    label: "Native Polls",
+    description: "Create native Discord polls via /poll (0 bytes stored in Cloudflare).",
   },
 ] as const;
 

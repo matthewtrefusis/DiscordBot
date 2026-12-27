@@ -1,14 +1,31 @@
 import { Hono } from "hono";
-import type { ManageableGuild } from "../../../shared/types";
-import { guildConfigUpdateSchema } from "../../../shared/validation";
+import type { GuildBackupPayload, ManageableGuild } from "../../../shared/types";
+import {
+  guildBackupImportSchema,
+  guildConfigUpdateSchema,
+} from "../../../shared/validation";
+import {
+  createCustomCommand,
+  getCustomCommandByName,
+  listCustomCommands,
+} from "../../db/custom-commands";
+import {
+  createFaq,
+  getFaqBySlug,
+  listFaqs,
+  slugifyFaq,
+  updateFaq,
+} from "../../db/faqs";
 import {
   getGuildConfig,
   getGuildOverviewStats,
   pruneArchivedGuildData,
   upsertGuildConfig,
 } from "../../db/guilds";
+import { createRolePanel, listRolePanels } from "../../db/role-panels";
 import { fetchGuildMeta, getBotGuilds } from "../../lib/discord-api";
 import { errorMessage, logError } from "../../lib/logger";
+import { runGuildHealthCheck } from "../../services/health-check";
 import {
   buildBotInviteUrl,
   cachedFetchJson,
@@ -127,4 +144,136 @@ guildsRoutes.post("/:guildId/prune", requireGuildAdmin, async (c) => {
   const deleted = await pruneArchivedGuildData(c.env.DB, guildId);
   const overview = await getGuildOverviewStats(c.env.DB, guildId);
   return c.json({ deleted, storageFootprint: overview.storageFootprint });
+});
+
+guildsRoutes.get("/:guildId/health", requireGuildAdmin, async (c) => {
+  const guildId = c.req.param("guildId")!;
+  try {
+    const result = await runGuildHealthCheck(c.env, guildId);
+    return c.json(result);
+  } catch (error) {
+    return c.json({ error: errorMessage(error) }, 502);
+  }
+});
+
+guildsRoutes.get("/:guildId/export", requireGuildAdmin, async (c) => {
+  const guildId = c.req.param("guildId")!;
+  const [config, faqs, rolePanels, customCommands] = await Promise.all([
+    getGuildConfig(c.env.DB, guildId),
+    listFaqs(c.env.DB, guildId),
+    listRolePanels(c.env.DB, guildId),
+    listCustomCommands(c.env.DB, guildId),
+  ]);
+
+  const payload: GuildBackupPayload = {
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    config: {
+      modLogChannelId: config.modLogChannelId,
+      reportsChannelId: config.reportsChannelId,
+      ticketCategoryId: config.ticketCategoryId,
+      ticketStaffRoleId: config.ticketStaffRoleId,
+      ticketLogChannelId: config.ticketLogChannelId,
+      streamDefaultChannelId: config.streamDefaultChannelId,
+      streamDefaultRoleId: config.streamDefaultRoleId,
+      streamDefaultTemplate: config.streamDefaultTemplate,
+      modDmEnabled: config.modDmEnabled,
+      modAppealUrl: config.modAppealUrl,
+      modules: config.modules,
+    },
+    faqs: faqs.map((f) => ({
+      question: f.question,
+      answer: f.answer,
+      category: f.category,
+      slug: f.slug,
+    })),
+    rolePanels: rolePanels.map((p) => ({
+      channelId: p.channelId,
+      title: p.title,
+      description: p.description,
+      color: p.color,
+      roles: p.roles,
+    })),
+    customCommands: customCommands.map((cmd) => ({
+      name: cmd.name,
+      description: cmd.description,
+      responseType: cmd.responseType,
+      responseContent: cmd.responseContent,
+      embed: cmd.embed,
+      ephemeral: cmd.ephemeral,
+    })),
+  };
+
+  return c.json(payload);
+});
+
+guildsRoutes.post("/:guildId/import", requireGuildAdmin, async (c) => {
+  const guildId = c.req.param("guildId")!;
+  const raw = await c.req.json().catch(() => null);
+  const parsed = guildBackupImportSchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: formatZodError(parsed.error.issues) }, 400);
+  }
+
+  let faqsImported = 0;
+  let rolePanelsImported = 0;
+  let customCommandsImported = 0;
+
+  if (parsed.data.config) {
+    await upsertGuildConfig(c.env.DB, guildId, parsed.data.config);
+  }
+
+  for (const faq of parsed.data.faqs ?? []) {
+    const slug = faq.slug || slugifyFaq(faq.question);
+    const existing = await getFaqBySlug(c.env.DB, guildId, slug);
+    try {
+      if (existing) {
+        await updateFaq(c.env.DB, guildId, existing.id, { ...faq, slug });
+      } else {
+        await createFaq(c.env.DB, { guildId, ...faq, slug });
+      }
+      faqsImported += 1;
+    } catch {
+      // Skip if guild cap reached
+    }
+  }
+
+  for (const panel of parsed.data.rolePanels ?? []) {
+    try {
+      await createRolePanel(c.env.DB, { guildId, ...panel });
+      rolePanelsImported += 1;
+    } catch {
+      // Skip if guild cap reached
+    }
+  }
+
+  for (const cmd of parsed.data.customCommands ?? []) {
+    const existing = await getCustomCommandByName(c.env.DB, guildId, cmd.name);
+    if (existing) continue;
+    try {
+      await createCustomCommand(c.env.DB, {
+        guildId,
+        name: cmd.name,
+        description: cmd.description,
+        responseType: cmd.responseType,
+        responseContent: cmd.responseContent,
+        embed: cmd.embed ?? null,
+        ephemeral: cmd.ephemeral,
+        discordCommandId: null,
+      });
+      customCommandsImported += 1;
+    } catch {
+      // Skip if guild cap reached
+    }
+  }
+
+  return c.json({
+    ok: true,
+    imported: {
+      config: Boolean(parsed.data.config),
+      faqs: faqsImported,
+      rolePanels: rolePanelsImported,
+      customCommands: customCommandsImported,
+    },
+  });
 });

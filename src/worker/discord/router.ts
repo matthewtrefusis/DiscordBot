@@ -1,3 +1,4 @@
+import type { EmbedDraft } from "../../shared/types";
 import { getCustomCommandByName } from "../db/custom-commands";
 import { getGuildConfig } from "../db/guilds";
 import type { AppEnv } from "../env";
@@ -8,6 +9,7 @@ import { handleFaqAutocomplete, handleFaqCommand } from "./commands/faq";
 import { handleHelpCommand } from "./commands/help";
 import { handleModCommand } from "./commands/mod";
 import { handlePingCommand } from "./commands/ping";
+import { handlePollCommand } from "./commands/poll";
 import {
   handleReportCommand,
   handleReportMessageContextMenu,
@@ -26,6 +28,44 @@ import {
   type JsonRecord,
 } from "./interaction-helpers";
 import { handleModalSubmit } from "./modals";
+
+function interpolateCommandVariables(
+  text: string,
+  ctx: InteractionContext,
+): string {
+  const guildName =
+    isRecord(ctx.interaction.guild) && typeof ctx.interaction.guild.name === "string"
+      ? ctx.interaction.guild.name
+      : "this server";
+  const channelMention = ctx.channelId ? `<#${ctx.channelId}>` : "this channel";
+  return text
+    .replaceAll("{user}", `<@${ctx.userId}>`)
+    .replaceAll("{username}", ctx.userTag)
+    .replaceAll("{channel}", channelMention)
+    .replaceAll("{server}", guildName);
+}
+
+function interpolateEmbedDraft(
+  embed: EmbedDraft,
+  ctx: InteractionContext,
+): EmbedDraft {
+  return {
+    ...embed,
+    ...(embed.authorName ? { authorName: interpolateCommandVariables(embed.authorName, ctx) } : {}),
+    ...(embed.title ? { title: interpolateCommandVariables(embed.title, ctx) } : {}),
+    ...(embed.description ? { description: interpolateCommandVariables(embed.description, ctx) } : {}),
+    ...(embed.footerText ? { footerText: interpolateCommandVariables(embed.footerText, ctx) } : {}),
+    ...(embed.fields
+      ? {
+          fields: embed.fields.map((field) => ({
+            ...field,
+            name: interpolateCommandVariables(field.name, ctx),
+            value: interpolateCommandVariables(field.value, ctx),
+          })),
+        }
+      : {}),
+  };
+}
 
 function buildInteractionContext(
   env: AppEnv,
@@ -159,6 +199,8 @@ export async function handleDiscordInteractionRequest(
           return await handleModCommand(ictx);
         case "faq":
           return await handleFaqCommand(ictx);
+        case "poll":
+          return await handlePollCommand(ictx);
         default: {
           if (ictx.guildId && name) {
             const config = await getGuildConfig(env.DB, ictx.guildId);
@@ -169,25 +211,38 @@ export async function handleDiscordInteractionRequest(
                 name,
               );
               if (custom) {
+                const usesUserMention =
+                  custom.responseContent.includes("{user}") ||
+                  (custom.embed?.description?.includes("{user}") ?? false) ||
+                  (custom.embed?.fields?.some((f) => f.value.includes("{user}")) ?? false);
+                const allowedMentions = usesUserMention
+                  ? { parse: [], users: [ictx.userId] }
+                  : { parse: [] };
+                const content = custom.responseContent
+                  ? interpolateCommandVariables(custom.responseContent, ictx)
+                  : "";
+
                 if (custom.responseType === "embed" && custom.embed) {
-                  const { embeds, components } = buildDiscordEmbed(custom.embed);
+                  const { embeds, components } = buildDiscordEmbed(
+                    interpolateEmbedDraft(custom.embed, ictx),
+                  );
                   return Response.json({
                     type: 4,
                     data: {
-                      ...(custom.responseContent ? { content: custom.responseContent } : {}),
+                      ...(content ? { content } : {}),
                       ...(embeds.length > 0 ? { embeds } : {}),
                       ...(components.length > 0 ? { components } : {}),
                       ...(custom.ephemeral ? { flags: 64 } : {}),
-                      allowed_mentions: { parse: [] },
+                      allowed_mentions: allowedMentions,
                     },
                   });
                 }
                 return Response.json({
                   type: 4,
                   data: {
-                    content: custom.responseContent,
+                    content,
                     ...(custom.ephemeral ? { flags: 64 } : {}),
-                    allowed_mentions: { parse: [] },
+                    allowed_mentions: allowedMentions,
                   },
                 });
               }

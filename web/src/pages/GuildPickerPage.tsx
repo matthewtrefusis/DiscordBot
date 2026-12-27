@@ -26,7 +26,7 @@ export function GuildPickerPage({
             <Zap size={18} />
           </div>
           <div>
-            <div className="brand-title">PulseBot</div>
+            <div className="brand-title">Matthew's Bot</div>
             <span className="brand-sub">
               Signed in as {user.globalName ?? user.username}
             </span>

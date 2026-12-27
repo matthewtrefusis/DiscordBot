@@ -16,7 +16,7 @@ export function LandingPage({
             <Zap size={18} />
           </div>
           <div>
-            <div className="brand-title">PulseBot</div>
+            <div className="brand-title">Matthew's Bot</div>
             <span className="brand-sub">Discord Control Deck</span>
           </div>
         </div>
@@ -31,10 +31,10 @@ export function LandingPage({
             Your entire Discord bot, rebuilt lean and fast.
           </h1>
           <p className="hero-copy">
-            Stream alerts for YouTube and Twitch, private support tickets with
-            Discord-native transcripts, moderation case tracking, rich embed
-            scheduling, role panels, FAQs, and custom slash commands — running
-            on Cloudflare Workers with zero KV storage.
+            Stream alerts for YouTube and Twitch, multi-category support tickets
+            with Discord-native transcripts, native polls, moderation case
+            tracking, rich embed scheduling, role panels, FAQs, and custom slash
+            commands — running on Cloudflare Workers with zero KV storage.
           </p>
 
           <div className="row">
@@ -66,7 +66,7 @@ export function LandingPage({
 
         <div className="stack-md">
           <DiscordPreview
-            content="@Stream Squad 🔴 **NovaPlays** is live on Twitch!"
+            content="@[Stream Squad] 🔴 **NovaPlays** is live on Twitch!"
             embed={{
               authorName: "LIVE ON TWITCH",
               title: "Late-Night Ranked Climb w/ Viewers",
@@ -82,11 +82,15 @@ export function LandingPage({
             embed={{
               title: "Support Ticket Panel",
               description:
-                "Need help with perks, events, or a report? Click below to open a private channel with staff.",
+                "Need help with perks, events, or a report? Pick a category below to open a private channel with staff.",
               color: 0x6366f1,
               footerText: "Transcripts upload straight to Discord on close.",
             }}
-            buttons={[{ label: "Open Support Ticket", style: 1 }]}
+            buttons={[
+              { label: "General", emoji: "💬", style: 1 },
+              { label: "Collab", emoji: "🤝", style: 2 },
+              { label: "Appeal", emoji: "⚖️", style: 4 },
+            ]}
           />
         </div>
       </section>

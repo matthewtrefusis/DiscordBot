@@ -9,7 +9,7 @@ export interface PreviewButton {
 }
 
 function renderFormattedText(text: string): ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|<@&\d+>|@\w+)/g);
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|@\[[^\]]+\]|<@&\d+>|@\w+)/g);
   return parts.map((part, idx) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return <strong key={idx}>{part.slice(2, -2)}</strong>;
@@ -29,6 +29,13 @@ function renderFormattedText(text: string): ReactNode[] {
         </code>
       );
     }
+    if (part.startsWith("@[") && part.endsWith("]")) {
+      return (
+        <span key={idx} className="discord-mention">
+          @{part.slice(2, -1)}
+        </span>
+      );
+    }
     if (part.startsWith("<@&") || part.startsWith("@")) {
       return (
         <span key={idx} className="discord-mention">
@@ -41,7 +48,7 @@ function renderFormattedText(text: string): ReactNode[] {
 }
 
 export function DiscordPreview({
-  botName = "PulseBot",
+  botName = "Matthew's Bot",
   content,
   embed,
   buttons,
@@ -70,7 +77,7 @@ export function DiscordPreview({
 
   return (
     <div className="discord-frame">
-      <div className="discord-bot-avatar">P</div>
+      <div className="discord-bot-avatar">M</div>
       <div className="discord-body">
         <div className="discord-header">
           <span className="discord-bot-name">{botName}</span>

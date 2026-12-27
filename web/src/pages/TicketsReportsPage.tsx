@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Lock, Save, Send, ShieldAlert, Ticket, Trash2 } from "lucide-react";
+import { Check, Lock, Plus, Save, Send, ShieldAlert, Ticket, Trash2 } from "lucide-react";
 import { EMBED_COLOR_PRESETS } from "@shared/discord-constants";
 import type {
   DiscordGuildMeta,
@@ -8,7 +8,9 @@ import type {
   ModerationCase,
   Report,
   ReportStatus,
+  RoleButtonStyle,
   Ticket as TicketRecord,
+  TicketPanelButton,
   TicketStatus,
 } from "@shared/types";
 import { api } from "../lib/api";
@@ -19,6 +21,21 @@ import { DiscordPreview } from "../components/DiscordPreview";
 import { EmptyState } from "../components/EmptyState";
 
 type Tab = "panels" | "tickets" | "reports" | "cases";
+
+const TICKET_BUTTON_PRESETS: TicketPanelButton[] = [
+  { label: "General", category: "general", emoji: "💬", style: 1 },
+  { label: "Billing", category: "billing", emoji: "💳", style: 2 },
+  { label: "Collab", category: "collab", emoji: "🤝", style: 3 },
+  { label: "Appeal", category: "appeal", emoji: "⚖️", style: 4 },
+];
+
+function slugifyCategory(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 24);
+}
 
 export function TicketsReportsPage({
   guildId,
@@ -41,14 +58,20 @@ export function TicketsReportsPage({
   const [ticketLogChannelId, setTicketLogChannelId] = useState<string | null>(config.ticketLogChannelId);
   const [reportsChannelId, setReportsChannelId] = useState<string | null>(config.reportsChannelId);
   const [modLogChannelId, setModLogChannelId] = useState<string | null>(config.modLogChannelId);
+  const [modDmEnabled, setModDmEnabled] = useState(config.modDmEnabled);
+  const [modAppealUrl, setModAppealUrl] = useState(config.modAppealUrl ?? "");
   const [savingSetup, setSavingSetup] = useState(false);
 
   const [panelChannelId, setPanelChannelId] = useState<string | null>(meta.channels[0]?.id ?? null);
   const [panelTitle, setPanelTitle] = useState("Need Support?");
   const [panelDesc, setPanelDesc] = useState(
-    "Click below to open a private ticket channel with our staff team. When closed, a Markdown transcript is saved directly to Discord.",
+    "Pick a category below to open a private ticket channel with our staff team. When closed, a Markdown transcript is saved directly to Discord.",
   );
-  const [panelButtonLabel, setPanelButtonLabel] = useState("Open Support Ticket");
+  const [panelButtons, setPanelButtons] = useState<TicketPanelButton[]>([
+    { label: "General Support", category: "general", emoji: "💬", style: 1 },
+    { label: "Sponsor / Collab", category: "collab", emoji: "🤝", style: 3 },
+    { label: "Ban Appeal", category: "appeal", emoji: "⚖️", style: 4 },
+  ]);
   const [panelColor, setPanelColor] = useState<number>(0x6366f1);
   const [deploying, setDeploying] = useState(false);
 
@@ -98,9 +121,11 @@ export function TicketsReportsPage({
         ticketLogChannelId,
         reportsChannelId,
         modLogChannelId,
+        modDmEnabled,
+        modAppealUrl: modAppealUrl.trim() ? modAppealUrl.trim() : null,
       });
       await onChanged();
-      notify("success", "Ticket, report, and moderation channels saved.");
+      notify("success", "Ticket, report, and moderation settings saved.");
     } catch (error) {
       notify("error", error instanceof Error ? error.message : "Could not save setup.");
     } finally {
@@ -108,9 +133,27 @@ export function TicketsReportsPage({
     }
   };
 
+  const handleAddPreset = (preset: TicketPanelButton) => {
+    if (panelButtons.length >= 5) return;
+    if (panelButtons.some((b) => b.category === preset.category)) return;
+    setPanelButtons((prev) => [...prev, { ...preset }]);
+  };
+
   const handleDeployPanel = async () => {
     if (!panelChannelId) {
       notify("error", "Choose a channel to deploy the ticket panel.");
+      return;
+    }
+    const buttons = panelButtons
+      .map((btn) => ({
+        label: btn.label.trim(),
+        category: slugifyCategory(btn.category || btn.label) || "general",
+        emoji: btn.emoji?.trim() || undefined,
+        style: btn.style,
+      }))
+      .filter((btn) => btn.label.length > 0);
+    if (buttons.length === 0) {
+      notify("error", "Add at least one ticket category button with a label.");
       return;
     }
     setDeploying(true);
@@ -119,7 +162,7 @@ export function TicketsReportsPage({
         channelId: panelChannelId,
         title: panelTitle,
         description: panelDesc,
-        buttonLabel: panelButtonLabel,
+        buttons,
         color: panelColor,
       });
       notify("success", "Stateless ticket panel posted to Discord (0 D1 rows stored)!");
@@ -193,7 +236,7 @@ export function TicketsReportsPage({
       {tab === "panels" ? (
         <div className="stack-lg">
           <div className="card stack-md">
-            <h2 className="card-title">Routing & Staff Permissions</h2>
+            <h2 className="card-title">Routing, Moderation DMs & Staff Permissions</h2>
             <div className="form-grid-2">
               <div className="field">
                 <label className="field-label">Ticket Category</label>
@@ -215,11 +258,37 @@ export function TicketsReportsPage({
                 <label className="field-label">Moderation Log Channel</label>
                 <ChannelSelect value={modLogChannelId} channels={meta.channels} onChange={setModLogChannelId} />
               </div>
+              <div className="field">
+                <label className="field-label">Optional Appeal URL</label>
+                <input
+                  type="url"
+                  className="input"
+                  placeholder="https://forms.example.com/appeal"
+                  value={modAppealUrl}
+                  onChange={(e) => setModAppealUrl(e.target.value)}
+                />
+                <span className="field-hint">
+                  Adds a &ldquo;Submit Appeal&rdquo; button to moderation DMs when set.
+                </span>
+              </div>
             </div>
+            <label className="row" style={{ fontSize: 13.5, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={modDmEnabled}
+                onChange={(e) => setModDmEnabled(e.target.checked)}
+              />
+              <span>
+                <strong>DM Moderated Members</strong>{" "}
+                <span className="field-hint">
+                  (Warns, timeouts, kicks, and bans attempt a private DM first; closed DMs fail silently.)
+                </span>
+              </span>
+            </label>
             <div className="row" style={{ justifyContent: "flex-end" }}>
               <button type="button" className="btn btn-primary" onClick={handleSaveSetup} disabled={savingSetup}>
                 <Save size={15} />
-                {savingSetup ? "Saving…" : "Save Routing"}
+                {savingSetup ? "Saving…" : "Save Routing & Settings"}
               </button>
             </div>
           </div>
@@ -229,7 +298,7 @@ export function TicketsReportsPage({
               <div>
                 <h2 className="card-title">Stateless Ticket Panel Designer</h2>
                 <p className="card-desc">
-                  Posts a reusable button directly to Discord — uses 0 D1 database rows.
+                  Posts 1–5 category buttons directly to Discord — uses 0 D1 database rows.
                 </p>
               </div>
               <div className="field">
@@ -244,24 +313,132 @@ export function TicketsReportsPage({
                 <label className="field-label">Description</label>
                 <textarea className="textarea" value={panelDesc} onChange={(e) => setPanelDesc(e.target.value)} />
               </div>
-              <div className="form-grid-2">
-                <div className="field">
-                  <label className="field-label">Button Label</label>
-                  <input className="input" value={panelButtonLabel} onChange={(e) => setPanelButtonLabel(e.target.value)} />
+
+              <div className="stack-sm">
+                <div className="row-between">
+                  <span className="field-label">Category Buttons ({panelButtons.length}/5)</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={panelButtons.length >= 5}
+                    onClick={() =>
+                      setPanelButtons((prev) => [
+                        ...prev,
+                        { label: "Support", category: `topic-${prev.length + 1}`, emoji: "🎫", style: 1 },
+                      ])
+                    }
+                  >
+                    <Plus size={13} />
+                    Add Button
+                  </button>
                 </div>
-                <div className="field">
-                  <span className="field-label">Accent Color</span>
-                  <div className="row" style={{ gap: 6, paddingTop: 4 }}>
-                    {EMBED_COLOR_PRESETS.slice(0, 6).map((preset) => (
+
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <span className="field-hint">Quick presets:</span>
+                  {TICKET_BUTTON_PRESETS.map((preset) => {
+                    const exists = panelButtons.some((b) => b.category === preset.category);
+                    return (
                       <button
-                        key={preset.name}
+                        key={preset.category}
                         type="button"
-                        className={`swatch ${panelColor === preset.value ? "active" : ""}`}
-                        style={{ background: preset.hex }}
-                        onClick={() => setPanelColor(preset.value)}
-                      />
-                    ))}
+                        className="btn btn-ghost btn-sm"
+                        disabled={panelButtons.length >= 5 || exists}
+                        onClick={() => handleAddPreset(preset)}
+                        style={{ border: "1px solid var(--border-subtle)" }}
+                      >
+                        {preset.emoji} {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {panelButtons.map((btn, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1.2fr 1fr 64px 96px auto",
+                      gap: 7,
+                      alignItems: "center",
+                    }}
+                  >
+                    <input
+                      className="input"
+                      placeholder="Button label"
+                      maxLength={80}
+                      value={btn.label}
+                      onChange={(e) => {
+                        const copy = [...panelButtons];
+                        copy[idx] = { ...copy[idx], label: e.target.value };
+                        setPanelButtons(copy);
+                      }}
+                    />
+                    <input
+                      className="input mono"
+                      placeholder="slug"
+                      maxLength={24}
+                      value={btn.category}
+                      onChange={(e) => {
+                        const copy = [...panelButtons];
+                        copy[idx] = {
+                          ...copy[idx],
+                          category: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""),
+                        };
+                        setPanelButtons(copy);
+                      }}
+                    />
+                    <input
+                      className="input"
+                      placeholder="Emoji"
+                      value={btn.emoji ?? ""}
+                      onChange={(e) => {
+                        const copy = [...panelButtons];
+                        copy[idx] = { ...copy[idx], emoji: e.target.value };
+                        setPanelButtons(copy);
+                      }}
+                    />
+                    <select
+                      className="select"
+                      value={btn.style}
+                      onChange={(e) => {
+                        const copy = [...panelButtons];
+                        copy[idx] = {
+                          ...copy[idx],
+                          style: Number(e.target.value) as RoleButtonStyle,
+                        };
+                        setPanelButtons(copy);
+                      }}
+                    >
+                      <option value={1}>Blurple</option>
+                      <option value={2}>Slate</option>
+                      <option value={3}>Green</option>
+                      <option value={4}>Red</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={panelButtons.length <= 1}
+                      onClick={() => setPanelButtons((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label="Remove ticket button"
+                    >
+                      <Trash2 size={14} />
+                    </button>
                   </div>
+                ))}
+              </div>
+
+              <div className="field">
+                <span className="field-label">Accent Color</span>
+                <div className="row" style={{ gap: 6, paddingTop: 4 }}>
+                  {EMBED_COLOR_PRESETS.slice(0, 6).map((preset) => (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      className={`swatch ${panelColor === preset.value ? "active" : ""}`}
+                      style={{ background: preset.hex }}
+                      onClick={() => setPanelColor(preset.value)}
+                    />
+                  ))}
                 </div>
               </div>
               <button type="button" className="btn btn-primary" onClick={handleDeployPanel} disabled={deploying}>
@@ -277,9 +454,13 @@ export function TicketsReportsPage({
                   title: panelTitle,
                   description: panelDesc,
                   color: panelColor,
-                  footerText: "Click the button below to open a private ticket.",
+                  footerText: "Pick a category below to open a private ticket.",
                 }}
-                buttons={[{ label: panelButtonLabel || "Open Support Ticket", style: 1 }]}
+                buttons={panelButtons.map((b) => ({
+                  label: b.label || "Open Ticket",
+                  style: b.style,
+                  emoji: b.emoji || undefined,
+                }))}
               />
             </div>
           </div>

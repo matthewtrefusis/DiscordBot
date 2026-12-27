@@ -172,6 +172,7 @@ export interface DiscordRoleRaw {
   name: string;
   color: number;
   position: number;
+  permissions?: string;
   managed?: boolean;
 }
 
@@ -435,6 +436,27 @@ export async function deleteChannelPermission(
     path: `/channels/${encodeURIComponent(channelId)}/permissions/${encodeURIComponent(overwriteId)}`,
     botToken,
   });
+}
+
+export async function createDmChannel(
+  botToken: string,
+  userId: string,
+): Promise<{ id: string }> {
+  return discordRequest<{ id: string }>({
+    method: "POST",
+    path: "/users/@me/channels",
+    botToken,
+    body: { recipient_id: userId },
+  });
+}
+
+export async function sendDirectMessage(
+  botToken: string,
+  userId: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const dm = await createDmChannel(botToken, userId);
+  await sendChannelMessage(botToken, dm.id, payload);
 }
 
 export async function kickMember(

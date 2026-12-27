@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Pause, Play, Plus, Radio, Save, Send, Trash2 } from "lucide-react";
+import { Pause, Pencil, Play, Plus, Radio, Save, Send, Trash2, X } from "lucide-react";
 import {
   DEFAULT_STREAM_ALERT_TEMPLATE,
   MAX_STREAM_SOURCES_PER_GUILD,
@@ -43,7 +43,13 @@ export function StreamsPage({
   const [newInput, setNewInput] = useState("");
   const [notifyLive, setNotifyLive] = useState(true);
   const [notifyVideos, setNotifyVideos] = useState(true);
+  const [excludeShorts, setExcludeShorts] = useState(true);
+  const [editOnOffline, setEditOnOffline] = useState(true);
   const [adding, setAdding] = useState(false);
+
+  // Per-source override editor state
+  const [editing, setEditing] = useState<StreamSource | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -87,6 +93,8 @@ export function StreamsPage({
         input: newInput.trim(),
         notifyLive,
         notifyVideos,
+        excludeShorts,
+        editOnOffline,
       });
       setSources((prev) => [res.source, ...prev]);
       setNewInput("");
@@ -96,6 +104,29 @@ export function StreamsPage({
       notify("error", error instanceof Error ? error.message : "Could not add channel.");
     } finally {
       setAdding(false);
+    }
+  };
+
+  const handleSaveOverride = async () => {
+    if (!editing) return;
+    setSavingEdit(true);
+    try {
+      const res = await api.updateStream(guildId, editing.id, {
+        targetChannelId: editing.targetChannelId,
+        mentionRoleId: editing.mentionRoleId,
+        customTemplate: editing.customTemplate?.trim() ? editing.customTemplate.trim() : null,
+        notifyLive: editing.notifyLive,
+        notifyVideos: editing.notifyVideos,
+        excludeShorts: editing.excludeShorts,
+        editOnOffline: editing.editOnOffline,
+      });
+      setSources((prev) => prev.map((s) => (s.id === editing.id ? res.source : s)));
+      setEditing(null);
+      notify("success", `Saved overrides for ${res.source.displayName}.`);
+    } catch (error) {
+      notify("error", error instanceof Error ? error.message : "Failed to update source.");
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -124,6 +155,7 @@ export function StreamsPage({
     try {
       await api.deleteStream(guildId, source.id);
       setSources((prev) => prev.filter((s) => s.id !== source.id));
+      if (editing?.id === source.id) setEditing(null);
       await onConfigSaved();
       notify("success", `Removed ${source.displayName}.`);
     } catch (error) {
@@ -144,7 +176,7 @@ export function StreamsPage({
         <div>
           <h1 className="page-title">Stream & Video Alerts</h1>
           <p className="page-subtitle">
-            Polls YouTube and Twitch every 5 minutes using your existing Worker API keys. Alert history lives directly in Discord (zero log rows stored).
+            Polls YouTube and Twitch every 5 minutes. Live embeds auto-edit to offline when streams end, and YouTube Shorts can be filtered out.
           </p>
         </div>
         <button
@@ -242,6 +274,108 @@ export function StreamsPage({
         </div>
       </section>
 
+      {editing ? (
+        <section className="card stack-md" style={{ borderColor: "rgba(99, 102, 241, 0.4)" }}>
+          <div className="row-between">
+            <div>
+              <h2 className="card-title">
+                Edit Overrides · {editing.displayName} ({editing.platform})
+              </h2>
+              <p className="card-desc">
+                Leave channel, role, or template blank to inherit the server defaults above.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setEditing(null)}
+              aria-label="Close editor"
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          <div className="form-grid-2">
+            <div className="field">
+              <label className="field-label">Override Channel</label>
+              <ChannelSelect
+                value={editing.targetChannelId}
+                channels={meta.channels}
+                placeholder="Use server default"
+                onChange={(v) => setEditing({ ...editing, targetChannelId: v })}
+              />
+            </div>
+            <div className="field">
+              <label className="field-label">Override Ping Role</label>
+              <RoleSelect
+                value={editing.mentionRoleId}
+                roles={meta.roles}
+                placeholder="Use server default"
+                onChange={(v) => setEditing({ ...editing, mentionRoleId: v })}
+              />
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="field-label">Custom Message Template</label>
+            <textarea
+              className="textarea mono"
+              style={{ minHeight: 68 }}
+              value={editing.customTemplate ?? ""}
+              placeholder="Leave empty to use server default template"
+              onChange={(e) => setEditing({ ...editing, customTemplate: e.target.value })}
+            />
+          </div>
+
+          <div className="row" style={{ gap: 18 }}>
+            <label className="row" style={{ fontSize: 13, gap: 6, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={editing.notifyLive}
+                onChange={(e) => setEditing({ ...editing, notifyLive: e.target.checked })}
+              />
+              Live alerts
+            </label>
+            <label className="row" style={{ fontSize: 13, gap: 6, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={editing.notifyVideos}
+                onChange={(e) => setEditing({ ...editing, notifyVideos: e.target.checked })}
+              />
+              Videos / VODs
+            </label>
+            <label className="row" style={{ fontSize: 13, gap: 6, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={editing.editOnOffline}
+                onChange={(e) => setEditing({ ...editing, editOnOffline: e.target.checked })}
+              />
+              Auto-edit to offline when stream ends
+            </label>
+            {editing.platform === "youtube" ? (
+              <label className="row" style={{ fontSize: 13, gap: 6, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={editing.excludeShorts}
+                  onChange={(e) => setEditing({ ...editing, excludeShorts: e.target.checked })}
+                />
+                Exclude Shorts (≤ 60s)
+              </label>
+            ) : null}
+          </div>
+
+          <div className="row" style={{ justifyContent: "flex-end" }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleSaveOverride} disabled={savingEdit}>
+              <Save size={14} />
+              {savingEdit ? "Saving…" : "Save Overrides"}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
       <section className="card stack-md">
         <div className="card-header" style={{ marginBottom: 0 }}>
           <div>
@@ -254,40 +388,44 @@ export function StreamsPage({
           </div>
         </div>
 
-        <form className="row" onSubmit={handleAdd}>
-          <input
-            type="text"
-            className="input"
-            style={{ flex: "1 1 280px" }}
-            placeholder="https://www.twitch.tv/username or https://www.youtube.com/@handle"
-            value={newInput}
-            onChange={(e) => setNewInput(e.target.value)}
-            required
-          />
-          <label className="row" style={{ fontSize: 12.5, gap: 6, cursor: "pointer" }}>
+        <form className="stack-sm" onSubmit={handleAdd}>
+          <div className="row">
             <input
-              type="checkbox"
-              checked={notifyLive}
-              onChange={(e) => setNotifyLive(e.target.checked)}
+              type="text"
+              className="input"
+              style={{ flex: "1 1 280px" }}
+              placeholder="https://www.twitch.tv/username or https://www.youtube.com/@handle"
+              value={newInput}
+              onChange={(e) => setNewInput(e.target.value)}
+              required
             />
-            Live
-          </label>
-          <label className="row" style={{ fontSize: 12.5, gap: 6, cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={notifyVideos}
-              onChange={(e) => setNotifyVideos(e.target.checked)}
-            />
-            Videos/VODs
-          </label>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={adding || sources.length >= MAX_STREAM_SOURCES_PER_GUILD}
-          >
-            <Plus size={15} />
-            {adding ? "Resolving…" : "Add Source"}
-          </button>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={adding || sources.length >= MAX_STREAM_SOURCES_PER_GUILD}
+            >
+              <Plus size={15} />
+              {adding ? "Resolving…" : "Add Source"}
+            </button>
+          </div>
+          <div className="row" style={{ gap: 16 }}>
+            <label className="row" style={{ fontSize: 12.5, gap: 6, cursor: "pointer" }}>
+              <input type="checkbox" checked={notifyLive} onChange={(e) => setNotifyLive(e.target.checked)} />
+              Live
+            </label>
+            <label className="row" style={{ fontSize: 12.5, gap: 6, cursor: "pointer" }}>
+              <input type="checkbox" checked={notifyVideos} onChange={(e) => setNotifyVideos(e.target.checked)} />
+              Videos/VODs
+            </label>
+            <label className="row" style={{ fontSize: 12.5, gap: 6, cursor: "pointer" }}>
+              <input type="checkbox" checked={editOnOffline} onChange={(e) => setEditOnOffline(e.target.checked)} />
+              Auto-edit when offline
+            </label>
+            <label className="row" style={{ fontSize: 12.5, gap: 6, cursor: "pointer" }}>
+              <input type="checkbox" checked={excludeShorts} onChange={(e) => setExcludeShorts(e.target.checked)} />
+              Skip YouTube Shorts (≤ 60s)
+            </label>
+          </div>
         </form>
 
         {loading ? (
@@ -307,7 +445,7 @@ export function StreamsPage({
                 <tr>
                   <th>Creator</th>
                   <th>Platform</th>
-                  <th>Alerts</th>
+                  <th>Settings</th>
                   <th>Last Checked</th>
                   <th>Status</th>
                   <th style={{ textAlign: "right" }}>Actions</th>
@@ -335,7 +473,13 @@ export function StreamsPage({
                       </span>
                     </td>
                     <td className="field-hint">
-                      {[src.notifyLive ? "Live" : "", src.notifyVideos ? "Videos" : ""]
+                      {[
+                        src.notifyLive ? "Live" : "",
+                        src.notifyVideos ? "Videos" : "",
+                        src.editOnOffline ? "Offline-Edit" : "",
+                        src.platform === "youtube" && src.excludeShorts ? "No Shorts" : "",
+                        src.targetChannelId ? "Custom Ch." : "",
+                      ]
                         .filter(Boolean)
                         .join(" · ") || "Off"}
                     </td>
@@ -351,6 +495,14 @@ export function StreamsPage({
                     </td>
                     <td>
                       <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setEditing(src)}
+                          title="Edit overrides"
+                        >
+                          <Pencil size={13} />
+                        </button>
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"

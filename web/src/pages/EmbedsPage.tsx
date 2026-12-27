@@ -21,6 +21,72 @@ function defaultScheduleValue(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+const STARTER_TEMPLATES: Array<{ name: string; content: string; embed: EmbedDraft }> = [
+  {
+    name: "Stream Schedule",
+    content: "",
+    embed: {
+      authorName: "WEEKLY SCHEDULE",
+      title: "Live This Week",
+      description: "Catch all the upcoming streams right here. Click **Watch** when we go live!",
+      color: 0x9146ff,
+      fields: [
+        { name: "Monday", value: "7 PM · Ranked Climb", inline: true },
+        { name: "Wednesday", value: "8 PM · Viewer Games", inline: true },
+        { name: "Saturday", value: "6 PM · Community Night", inline: true },
+      ],
+      footerText: "Matthew's Bot · Schedule",
+      timestamp: true,
+    },
+  },
+  {
+    name: "Server Rules",
+    content: "",
+    embed: {
+      title: "Community Guidelines",
+      description: "Welcome in! Keep the server fun and respectful for everyone:",
+      color: 0x6366f1,
+      fields: [
+        { name: "1. Be respectful", value: "Zero harassment, hate speech, or personal attacks.", inline: false },
+        { name: "2. Stay on topic", value: "Use the matching channels and keep self-promo in designated spots.", inline: false },
+        { name: "3. No spam or scams", value: "Suspicious links or floods result in an immediate timeout or ban.", inline: false },
+      ],
+      footerText: "Matthew's Bot · Rules",
+    },
+  },
+  {
+    name: "Patch Notes",
+    content: "",
+    embed: {
+      authorName: "CHANGELOG",
+      title: "Server Update · What's New",
+      description: "Here's a quick look at what just shipped:",
+      color: 0x22c55e,
+      fields: [
+        { name: "Added", value: "• Multi-category ticket buttons\n• Native Discord `/poll`\n• YouTube Shorts filter", inline: false },
+        { name: "Improved", value: "• Stream embeds now update automatically when streams go offline.", inline: false },
+      ],
+      footerText: "Matthew's Bot",
+      timestamp: true,
+    },
+  },
+  {
+    name: "Community Event",
+    content: "",
+    embed: {
+      title: "Weekend Custom Tournament",
+      description: "Grab your squad and sign up before Friday night! Prizes for top 3 teams.",
+      color: 0xf59e0b,
+      fields: [
+        { name: "Date", value: "Saturday · 8 PM UTC", inline: true },
+        { name: "Format", value: "4v4 Single Elim", inline: true },
+      ],
+      footerText: "Matthew's Bot · Events",
+      timestamp: true,
+    },
+  },
+];
+
 export function EmbedsPage({
   guildId,
   meta,
@@ -42,7 +108,7 @@ export function EmbedsPage({
     color: 0x6366f1,
     fields: [{ name: "When", value: "Saturday · 8 PM UTC", inline: true }],
     timestamp: true,
-    footerText: "PulseBot Announcement",
+    footerText: "Matthew's Bot Announcement",
   });
   const [scheduleLabel, setScheduleLabel] = useState("Weekend Announcement");
   const [scheduleAt, setScheduleAt] = useState(defaultScheduleValue());
@@ -135,13 +201,33 @@ export function EmbedsPage({
         <div>
           <h1 className="page-title">Embed Composer</h1>
           <p className="page-subtitle">
-            Build rich Discord announcements with live preview. Instant sends write zero database rows; scheduled posts auto-delete after delivery.
+            Build rich Discord announcements with starter templates and live preview. Instant sends write zero database rows.
           </p>
         </div>
       </div>
 
       <section className="grid-composer">
         <div className="card stack-md">
+          <div className="field">
+            <span className="field-label">Starter Templates</span>
+            <div className="row" style={{ gap: 6 }}>
+              {STARTER_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.name}
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    setContent(tpl.content);
+                    setEmbed(tpl.embed);
+                    setScheduleLabel(tpl.name);
+                  }}
+                >
+                  {tpl.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="field">
             <label className="field-label" htmlFor="emb-channel">
               Target Channel

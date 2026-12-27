@@ -252,4 +252,37 @@ export const BUILT_IN_COMMANDS: ApplicationCommandDefinition[] = [
       },
     ],
   },
+  {
+    type: 1,
+    name: "poll",
+    description: "Create a native Discord poll (zero Cloudflare storage).",
+    options: [
+      {
+        type: 3,
+        name: "question",
+        description: "The question to ask.",
+        required: true,
+        max_length: 300,
+      },
+      {
+        type: 3,
+        name: "options",
+        description: "Comma-separated choices (2-10, max 55 chars each).",
+        required: true,
+        max_length: 600,
+      },
+      {
+        type: 4,
+        name: "hours",
+        description: "Poll duration in hours (default 24).",
+        min_value: 1,
+        max_value: 168,
+      },
+      {
+        type: 5,
+        name: "multiselect",
+        description: "Allow members to select multiple choices.",
+      },
+    ],
+  },
 ];

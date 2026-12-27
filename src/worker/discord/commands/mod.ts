@@ -1,5 +1,5 @@
-import { DISCORD_PERMISSIONS } from "../../../shared/discord-constants";
-import type { ModerationAction } from "../../../shared/types";
+import { DISCORD_BUTTON_STYLES, DISCORD_PERMISSIONS } from "../../../shared/discord-constants";
+import type { GuildConfig, ModerationAction } from "../../../shared/types";
 import { getGuildConfig } from "../../db/guilds";
 import { createModerationCase, listCasesForUser } from "../../db/moderation";
 import {
@@ -10,6 +10,7 @@ import {
   hasGuildPermission,
   kickMember,
   sendChannelMessage,
+  sendDirectMessage,
   sendInteractionFollowup,
   timeoutMember,
   unbanMember,
@@ -26,6 +27,78 @@ import {
 } from "../interaction-helpers";
 
 const TWO_WEEKS_MS = 14 * 24 * 60 * 60 * 1000;
+
+async function maybeDmModeratedUser(
+  ctx: InteractionContext,
+  config: GuildConfig,
+  params: {
+    targetId: string;
+    action: "warn" | "timeout" | "kick" | "ban";
+    reason: string;
+    durationMinutes?: number;
+  },
+): Promise<void> {
+  if (!config.modDmEnabled || !ctx.env.DISCORD_BOT_TOKEN) return;
+  const actionLabels = {
+    warn: "Warning",
+    timeout: "Timeout",
+    kick: "Kick",
+    ban: "Ban",
+  } as const;
+  const guildName =
+    typeof ctx.interaction.guild === "object" &&
+    ctx.interaction.guild !== null &&
+    "name" in ctx.interaction.guild &&
+    typeof (ctx.interaction.guild as { name?: unknown }).name === "string"
+      ? (ctx.interaction.guild as { name: string }).name
+      : "a server";
+
+  const payload: Record<string, unknown> = {
+    embeds: [
+      {
+        title: `Moderation Notice · ${actionLabels[params.action]}`,
+        description: `You received a **${actionLabels[params.action].toLowerCase()}** in **${guildName}**.`,
+        color: params.action === "warn" ? 0xf59e0b : 0xef4444,
+        fields: [
+          ...(params.durationMinutes
+            ? [{ name: "Duration", value: `${params.durationMinutes} minute(s)`, inline: true }]
+            : []),
+          { name: "Reason", value: params.reason || "No reason provided.", inline: false },
+        ],
+        timestamp: new Date().toISOString(),
+      },
+    ],
+    ...(config.modAppealUrl
+      ? {
+          components: [
+            {
+              type: 1,
+              components: [
+                {
+                  type: 2,
+                  style: DISCORD_BUTTON_STYLES.LINK,
+                  label: "Submit Appeal",
+                  url: config.modAppealUrl,
+                },
+              ],
+            },
+          ],
+        }
+      : {}),
+    allowed_mentions: { parse: [] },
+  };
+
+  await sendDirectMessage(ctx.env.DISCORD_BOT_TOKEN, params.targetId, payload).catch(
+    (err) => {
+      logError("Could not DM moderated member (DMs may be closed)", {
+        guildId: ctx.guildId,
+        targetId: params.targetId,
+        action: params.action,
+        error: errorMessage(err),
+      });
+    },
+  );
+}
 
 async function recordAndLogCase(
   ctx: InteractionContext,
@@ -150,6 +223,11 @@ export async function handleModCommand(ctx: InteractionContext): Promise<Respons
       targetTag: target ? (target.global_name ?? target.username) : null,
       reason,
     });
+    await maybeDmModeratedUser(ctx, config, {
+      targetId,
+      action: "warn",
+      reason,
+    });
     return ephemeralMessage(`Recorded warning **Case #${caseNum}** for <@${targetId}>.`);
   }
 
@@ -186,6 +264,12 @@ export async function handleModCommand(ctx: InteractionContext): Promise<Respons
             reason,
             durationMinutes: minutes,
           });
+          await maybeDmModeratedUser(ctx, config, {
+            targetId,
+            action: "timeout",
+            reason,
+            durationMinutes: minutes,
+          });
           reply = `Timed out <@${targetId}> for ${minutes} min (**Case #${caseNum}**).`;
         } else if (sub.name === "untimeout") {
           const targetId = String(readOption(sub.options, "user") ?? "");
@@ -202,6 +286,12 @@ export async function handleModCommand(ctx: InteractionContext): Promise<Respons
         } else if (sub.name === "kick") {
           const targetId = String(readOption(sub.options, "user") ?? "");
           if (!/^\d{17,20}$/.test(targetId)) throw new Error("Provide a valid user.");
+          // Send DM before kicking while the member still shares a guild with the bot
+          await maybeDmModeratedUser(ctx, config, {
+            targetId,
+            action: "kick",
+            reason,
+          });
           await kickMember(botToken, ctx.guildId!, targetId, reason);
           const target = getResolvedUser(ctx.interaction, targetId);
           const caseNum = await recordAndLogCase(ctx, config.modLogChannelId, {
@@ -214,6 +304,11 @@ export async function handleModCommand(ctx: InteractionContext): Promise<Respons
         } else if (sub.name === "ban") {
           const targetId = String(readOption(sub.options, "user") ?? "");
           if (!/^\d{17,20}$/.test(targetId)) throw new Error("Provide a valid user.");
+          await maybeDmModeratedUser(ctx, config, {
+            targetId,
+            action: "ban",
+            reason,
+          });
           await banMember(botToken, ctx.guildId!, targetId, reason);
           const target = getResolvedUser(ctx.interaction, targetId);
           const caseNum = await recordAndLogCase(ctx, config.modLogChannelId, {
