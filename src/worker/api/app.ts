@@ -4,6 +4,7 @@ import { handleDiscordInteractionRequest } from "../discord/router";
 import { errorMessage, logError } from "../lib/logger";
 import { authRoutes } from "./auth";
 import { announcementsRoutes } from "./routes/announcements";
+import { appealsRoutes } from "./routes/appeals";
 import { companionRoutes } from "./routes/companion";
 import { customCommandsRoutes } from "./routes/custom-commands";
 import { faqsRoutes } from "./routes/faqs";
@@ -30,6 +31,7 @@ app.get("/api/health", (c) =>
 );
 
 app.route("/api/auth", authRoutes);
+app.route("/api/appeals", appealsRoutes);
 app.route("/api/companion", companionRoutes);
 app.route("/api/guilds", guildsRoutes);
 app.route("/api/guilds/:guildId/streams", streamsRoutes);

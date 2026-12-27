@@ -1450,4 +1450,221 @@ describe("Discord Interactions Router", () => {
     });
     expect(memberPatches[0]).toEqual({ userId: TARGET_ID, body: { channel_id: null } });
   });
+
+  it("auto-links built-in appeal form in /mod DMs and handles stateless Discord appeal review modals (approve & unban, deny)", async () => {
+    const { privateKey, publicKeyHex } = await generateEd25519Keypair();
+    const testEnv = makeEnv(publicKeyHex);
+    const appealMsg1 = "800000000000000001";
+    const appealMsg2 = "800000000000000002";
+
+    await upsertGuildConfig(testEnv.DB, GUILD_ID, {
+      modDmEnabled: true,
+      modAppealUrl: null,
+      appeals: {
+        enabled: true,
+        channelId: LOG_CHANNEL_ID,
+        requireBan: false,
+        cooldownHours: 24,
+        introText: "Appeal form instructions",
+        questions: [{ label: "Why should we accept your appeal?", required: true }],
+      },
+    });
+
+    let warnDmUrl = "";
+    let unbanCalled = false;
+    const editedMessages: Array<{
+      id: string;
+      body: {
+        embeds?: Array<{ color?: number; fields?: Array<{ name: string; value: string }> }>;
+        components?: Array<{ components?: Array<{ label?: string; disabled?: boolean }> }>;
+      };
+    }> = [];
+    const followups: string[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/users/@me/channels") && init?.method === "POST") {
+        return Response.json({ id: "dm-appeal-1" });
+      }
+      if (url.endsWith("/channels/dm-appeal-1/messages") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as {
+          components?: Array<{ components?: Array<{ label?: string; url?: string }> }>;
+        };
+        const btn = body.components?.[0]?.components?.[0];
+        if (btn?.label === "Submit Appeal" && btn.url) warnDmUrl = btn.url;
+        return Response.json({ id: "dm-msg-appeal" });
+      }
+      if (url.endsWith(`/guilds/${GUILD_ID}/bans/${TARGET_ID}`) && init?.method === "DELETE") {
+        unbanCalled = true;
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes(`/channels/${LOG_CHANNEL_ID}/messages/`) && init?.method === "PATCH") {
+        const id = url.split("/messages/")[1]!;
+        editedMessages.push({
+          id,
+          body: JSON.parse(String(init.body)),
+        });
+        return Response.json({ id });
+      }
+      if (url.includes("/webhooks/999999999999999999/") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { content: string };
+        followups.push(body.content);
+        return Response.json({ id: "fu-appeal" });
+      }
+      return Response.json({ id: "ok" });
+    });
+
+    // 1. /mod warn auto-links built-in /appeal/:guildId when modAppealUrl is blank
+    const warnCtx = createExecutionContext();
+    const warnRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 2,
+          guild_id: GUILD_ID,
+          channel_id: CHANNEL_ID,
+          guild: { name: "Creator Lounge" },
+          member: {
+            user: { id: USER_ID, username: "mod" },
+            permissions: (1n << 40n).toString(),
+            roles: [],
+          },
+          data: {
+            type: 1,
+            name: "mod",
+            options: [{ type: 1, name: "warn", options: [{ name: "user", value: TARGET_ID }, { name: "reason", value: "Auto-link test" }] }],
+          },
+        },
+        privateKey,
+      ),
+      testEnv,
+      warnCtx,
+    );
+    await waitOnExecutionContext(warnCtx);
+    expect(warnRes.status).toBe(200);
+    expect(warnDmUrl).toBe(`https://bot.example/appeal/${GUILD_ID}`);
+
+    // 2. Non-moderator clicking Approve & Unban -> denied
+    const deniedCtx = createExecutionContext();
+    const deniedRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: LOG_CHANNEL_ID,
+          message: { id: appealMsg1 },
+          member: { user: { id: USER_ID, username: "alice" }, permissions: "0", roles: [] },
+          data: { custom_id: `appeal:act:unban:${TARGET_ID}:AB12CD34` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      deniedCtx,
+    );
+    await waitOnExecutionContext(deniedCtx);
+    expect(((await deniedRes.json()) as { data: { content: string } }).data.content).toContain("Ban Members");
+
+    // 3. Moderator with BAN_MEMBERS clicking Approve & Unban -> returns modal
+    const banPerm = (1n << 2n).toString();
+    const btnCtx = createExecutionContext();
+    const btnRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: LOG_CHANNEL_ID,
+          message: { id: appealMsg1 },
+          member: { user: { id: USER_ID, username: "mod" }, permissions: banPerm, roles: [] },
+          data: { custom_id: `appeal:act:unban:${TARGET_ID}:AB12CD34` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      btnCtx,
+    );
+    await waitOnExecutionContext(btnCtx);
+    const modalJson = (await btnRes.json()) as { type: number; data: { custom_id: string } };
+    expect(modalJson.type).toBe(9);
+    expect(modalJson.data.custom_id).toBe(`appeal:review:unban:${TARGET_ID}:AB12CD34:${appealMsg1}`);
+
+    // 4. Submit Approve & Unban modal -> unbans, logs mod case, edits message green + disabled button
+    const approveCtx = createExecutionContext();
+    const approveRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 5,
+          application_id: "999999999999999999",
+          token: "tok-appeal-approve",
+          guild_id: GUILD_ID,
+          channel_id: LOG_CHANNEL_ID,
+          guild: { name: "Creator Lounge" },
+          message: { id: appealMsg1, embeds: [{ title: "⚖️ Moderation Appeal · #AB12CD34", fields: [] }] },
+          member: { user: { id: USER_ID, username: "mod" }, permissions: banPerm, roles: [] },
+          data: {
+            custom_id: `appeal:review:unban:${TARGET_ID}:AB12CD34:${appealMsg1}`,
+            components: [{ type: 1, components: [{ type: 4, custom_id: "note", value: "Welcome back!" }] }],
+          },
+        },
+        privateKey,
+      ),
+      testEnv,
+      approveCtx,
+    );
+    await waitOnExecutionContext(approveCtx);
+    expect(approveRes.status).toBe(200);
+    expect(unbanCalled).toBe(true);
+    const unbanRow = await testEnv.DB.prepare(
+      "SELECT action, reason FROM moderation_cases WHERE guild_id = ? AND target_id = ? AND action = 'unban'",
+    )
+      .bind(GUILD_ID, TARGET_ID)
+      .first<{ action: string; reason: string }>();
+    expect(unbanRow?.action).toBe("unban");
+    expect(unbanRow?.reason).toContain("Welcome back!");
+    expect(editedMessages[0]?.id).toBe(appealMsg1);
+    expect(editedMessages[0]?.body.embeds?.[0]?.color).toBe(0x22c55e);
+    expect(editedMessages[0]?.body.components?.[0]?.components?.[0]).toMatchObject({
+      label: "Approved & Unbanned",
+      disabled: true,
+    });
+    expect(followups[0]).toContain("Approved & unbanned");
+
+    // 5. Submit Deny modal -> edits message crimson + disabled Denied button without unbanning
+    unbanCalled = false;
+    const denyCtx = createExecutionContext();
+    const denyRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 5,
+          application_id: "999999999999999999",
+          token: "tok-appeal-deny",
+          guild_id: GUILD_ID,
+          channel_id: LOG_CHANNEL_ID,
+          guild: { name: "Creator Lounge" },
+          message: { id: appealMsg2, embeds: [{ title: "⚖️ Moderation Appeal · #EF56GH78", fields: [] }] },
+          member: { user: { id: USER_ID, username: "mod" }, permissions: banPerm, roles: [] },
+          data: {
+            custom_id: `appeal:review:deny:${TARGET_ID}:EF56GH78:${appealMsg2}`,
+            components: [{ type: 1, components: [{ type: 4, custom_id: "note", value: "Try again in 30 days." }] }],
+          },
+        },
+        privateKey,
+      ),
+      testEnv,
+      denyCtx,
+    );
+    await waitOnExecutionContext(denyCtx);
+    expect(denyRes.status).toBe(200);
+    expect(unbanCalled).toBe(false);
+    expect(editedMessages[1]?.id).toBe(appealMsg2);
+    expect(editedMessages[1]?.body.embeds?.[0]?.color).toBe(0xef4444);
+    expect(editedMessages[1]?.body.components?.[0]?.components?.[0]).toMatchObject({
+      label: "Denied",
+      disabled: true,
+    });
+    expect(followups[1]).toContain("Denied appeal");
+  });
 });

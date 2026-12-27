@@ -1,7 +1,20 @@
 import { useEffect, useState } from "react";
-import { Check, Lock, Plus, Save, Send, ShieldAlert, Ticket, Trash2 } from "lucide-react";
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Lock,
+  Plus,
+  Save,
+  Scale,
+  Send,
+  ShieldAlert,
+  Ticket,
+  Trash2,
+} from "lucide-react";
 import { EMBED_COLOR_PRESETS } from "@shared/discord-constants";
 import type {
+  AppealFormConfig,
   DiscordGuildMeta,
   GuildConfig,
   ModerationAction,
@@ -19,8 +32,9 @@ import { ChannelSelect } from "../components/ChannelSelect";
 import { RoleSelect } from "../components/RoleSelect";
 import { DiscordPreview } from "../components/DiscordPreview";
 import { EmptyState } from "../components/EmptyState";
+import { ToggleSwitch } from "../components/ToggleSwitch";
 
-type Tab = "panels" | "tickets" | "reports" | "cases";
+type Tab = "panels" | "tickets" | "reports" | "cases" | "appeals";
 
 const TICKET_BUTTON_PRESETS: TicketPanelButton[] = [
   { label: "General", category: "general", emoji: "💬", style: 1 },
@@ -61,6 +75,11 @@ export function TicketsReportsPage({
   const [modDmEnabled, setModDmEnabled] = useState(config.modDmEnabled);
   const [modAppealUrl, setModAppealUrl] = useState(config.modAppealUrl ?? "");
   const [savingSetup, setSavingSetup] = useState(false);
+
+  // Built-in Appeals Form settings
+  const [appealDraft, setAppealDraft] = useState<AppealFormConfig>(config.appeals);
+  const [savingAppeals, setSavingAppeals] = useState(false);
+  const [copiedAppealUrl, setCopiedAppealUrl] = useState(false);
 
   const [panelChannelId, setPanelChannelId] = useState<string | null>(meta.channels[0]?.id ?? null);
   const [panelTitle, setPanelTitle] = useState("Need Support?");
@@ -108,6 +127,10 @@ export function TicketsReportsPage({
   };
 
   useEffect(() => {
+    setAppealDraft(config.appeals);
+  }, [config.appeals]);
+
+  useEffect(() => {
     void loadTickets().catch(() => {});
     void loadReports().catch(() => {});
     void loadCases().catch(() => {});
@@ -131,6 +154,50 @@ export function TicketsReportsPage({
       notify("error", error instanceof Error ? error.message : "Could not save setup.");
     } finally {
       setSavingSetup(false);
+    }
+  };
+
+  const appealPublicUrl = `${window.location.origin}/appeal/${guildId}`;
+
+  const handleCopyAppealUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(appealPublicUrl);
+      setCopiedAppealUrl(true);
+      notify("success", "Copied public Appeal Form link.");
+      window.setTimeout(() => setCopiedAppealUrl(false), 2000);
+    } catch {
+      notify("error", "Could not copy link automatically.");
+    }
+  };
+
+  const handleSaveAppeals = async () => {
+    if (appealDraft.enabled && !appealDraft.channelId) {
+      notify("error", "Choose a Staff Review Channel before enabling the appeal form.");
+      return;
+    }
+    setSavingAppeals(true);
+    try {
+      const cleanedQuestions = appealDraft.questions
+        .map((q) => ({ label: q.label.trim(), required: q.required }))
+        .filter((q) => q.label.length >= 3);
+      if (cleanedQuestions.length === 0) {
+        notify("error", "Add at least one question (minimum 3 characters).");
+        setSavingAppeals(false);
+        return;
+      }
+      const res = await api.updateConfig(guildId, {
+        appeals: {
+          ...appealDraft,
+          questions: cleanedQuestions,
+        },
+      });
+      setAppealDraft(res.config.appeals);
+      await onChanged();
+      notify("success", "Appeal form settings saved.");
+    } catch (error) {
+      notify("error", error instanceof Error ? error.message : "Could not save appeal form settings.");
+    } finally {
+      setSavingAppeals(false);
     }
   };
 
@@ -246,6 +313,10 @@ export function TicketsReportsPage({
         <button type="button" role="tab" aria-selected={tab === "cases"} className={`tab-btn ${tab === "cases" ? "active" : ""}`} onClick={() => setTab("cases")}>
           Mod Cases ({cases.length})
         </button>
+        <button type="button" role="tab" aria-selected={tab === "appeals"} className={`tab-btn ${tab === "appeals" ? "active" : ""}`} onClick={() => setTab("appeals")}>
+          <Scale size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />
+          Appeals
+        </button>
       </div>
 
       {tab === "panels" ? (
@@ -283,7 +354,7 @@ export function TicketsReportsPage({
                   onChange={(e) => setModAppealUrl(e.target.value)}
                 />
                 <span className="field-hint">
-                  Adds a &ldquo;Submit Appeal&rdquo; button to moderation DMs when set.
+                  Overrides the built-in Appeal Form in moderation DMs. Leave blank to auto-link the built-in form when enabled.
                 </span>
               </div>
             </div>
@@ -759,6 +830,252 @@ export function TicketsReportsPage({
               </table>
             </div>
           )}
+        </div>
+      ) : null}
+
+      {tab === "appeals" ? (
+        <div className="grid-composer">
+          <div className="card stack-md">
+            <div className="row-between">
+              <div>
+                <h2 className="card-title">Built-in Appeal Form</h2>
+                <p className="card-desc">
+                  Host a Discord-verified appeal form at zero extra D1 tables or KV storage. Submissions go straight to your staff channel with Approve/Deny buttons.
+                </p>
+              </div>
+              <ToggleSwitch
+                label="Enable built-in appeal form"
+                checked={appealDraft.enabled}
+                onChange={(enabled) =>
+                  setAppealDraft((prev) => ({ ...prev, enabled }))
+                }
+              />
+            </div>
+
+            <div
+              className="stack-sm"
+              style={{
+                background: "var(--bg-input)",
+                border: "1px solid var(--border-subtle)",
+                borderRadius: 10,
+                padding: 12,
+              }}
+            >
+              <span className="field-label">Public Shareable Form Link</span>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <input
+                  readOnly
+                  className="input mono"
+                  style={{ flex: "1 1 260px", fontSize: 12.5 }}
+                  value={appealPublicUrl}
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void handleCopyAppealUrl()}
+                >
+                  {copiedAppealUrl ? <Check size={14} /> : <Copy size={14} />}
+                  {copiedAppealUrl ? "Copied" : "Copy Link"}
+                </button>
+                <a
+                  href={`/appeal/${guildId}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  <ExternalLink size={14} />
+                  Open Form
+                </a>
+              </div>
+              <span className="field-hint">
+                Moderation DMs auto-link this page when &ldquo;Optional Appeal URL&rdquo; is blank and this form is enabled.
+              </span>
+            </div>
+
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="field-label">Staff Review Channel</label>
+                <ChannelSelect
+                  value={appealDraft.channelId}
+                  channels={meta.channels}
+                  placeholder="Select private staff channel…"
+                  onChange={(channelId) =>
+                    setAppealDraft((prev) => ({ ...prev, channelId }))
+                  }
+                />
+              </div>
+              <div className="field">
+                <label className="field-label">Submission Cooldown (Hours, 1–168)</label>
+                <input
+                  type="number"
+                  className="input"
+                  min={1}
+                  max={168}
+                  value={appealDraft.cooldownHours}
+                  onChange={(e) => {
+                    const next = Math.max(1, Math.min(168, Math.trunc(Number(e.target.value) || 24)));
+                    setAppealDraft((prev) => ({ ...prev, cooldownHours: next }));
+                  }}
+                />
+                <span className="field-hint">Prevents duplicate spam via Cloudflare Edge Cache.</span>
+              </div>
+            </div>
+
+            <label className="row" style={{ fontSize: 13.5, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={appealDraft.requireBan}
+                onChange={(e) =>
+                  setAppealDraft((prev) => ({ ...prev, requireBan: e.target.checked }))
+                }
+              />
+              <span>
+                <strong>Require active ban to submit</strong>{" "}
+                <span className="field-hint">
+                  (Turn off to allow timeout, warning, or kick appeals as well.)
+                </span>
+              </span>
+            </label>
+
+            <div className="field">
+              <label className="field-label">
+                <span>Form Instructions / Intro Text</span>
+                <span className="field-hint">{appealDraft.introText.length}/800</span>
+              </label>
+              <textarea
+                className="textarea"
+                maxLength={800}
+                value={appealDraft.introText}
+                onChange={(e) =>
+                  setAppealDraft((prev) => ({ ...prev, introText: e.target.value }))
+                }
+              />
+            </div>
+
+            <div className="stack-sm">
+              <div className="row-between">
+                <span className="field-label">Form Questions ({appealDraft.questions.length}/5)</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={appealDraft.questions.length >= 5}
+                  onClick={() =>
+                    setAppealDraft((prev) => ({
+                      ...prev,
+                      questions: [
+                        ...prev.questions,
+                        { label: "Additional details", required: false },
+                      ],
+                    }))
+                  }
+                >
+                  <Plus size={13} />
+                  Add Question
+                </button>
+              </div>
+
+              {appealDraft.questions.map((q, idx) => (
+                <div
+                  key={idx}
+                  className="row"
+                  style={{ gap: 8, alignItems: "center", flexWrap: "nowrap" }}
+                >
+                  <input
+                    className="input"
+                    maxLength={140}
+                    placeholder={`Question ${idx + 1}`}
+                    value={q.label}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAppealDraft((prev) => ({
+                        ...prev,
+                        questions: prev.questions.map((item, i) =>
+                          i === idx ? { ...item, label: val } : item,
+                        ),
+                      }));
+                    }}
+                  />
+                  <label
+                    className="row field-hint"
+                    style={{ gap: 5, whiteSpace: "nowrap", cursor: "pointer" }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={q.required}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAppealDraft((prev) => ({
+                          ...prev,
+                          questions: prev.questions.map((item, i) =>
+                            i === idx ? { ...item, required: checked } : item,
+                          ),
+                        }));
+                      }}
+                    />
+                    Required
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={appealDraft.questions.length <= 1}
+                    aria-label={`Remove question ${idx + 1}`}
+                    onClick={() =>
+                      setAppealDraft((prev) => ({
+                        ...prev,
+                        questions: prev.questions.filter((_, i) => i !== idx),
+                      }))
+                    }
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="row" style={{ justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void handleSaveAppeals()}
+                disabled={savingAppeals}
+              >
+                <Save size={15} />
+                {savingAppeals ? "Saving…" : "Save Appeal Form Settings"}
+              </button>
+            </div>
+          </div>
+
+          <div className="card stack-sm sticky-col">
+            <h2 className="card-title">Live Staff Channel Preview</h2>
+            <DiscordPreview
+              embed={{
+                title: "⚖️ Moderation Appeal · #A1B2C3D4",
+                color: 0xf59e0b,
+                fields: [
+                  { name: "Appellant", value: "@Alex (alex)", inline: true },
+                  { name: "User ID", value: "`555555555555555555`", inline: true },
+                  { name: "Appeal Type", value: "Ban Appeal", inline: true },
+                  { name: "Live Status", value: "🔨 **Banned** — Spamming invite links", inline: false },
+                  ...appealDraft.questions.map((q) => ({
+                    name: q.label || "Untitled Question",
+                    value: "Sample response submitted via web form…",
+                    inline: false,
+                  })),
+                ],
+                footerText: "Pending Staff Review · Submitted via Web Appeal Form",
+                timestamp: true,
+              }}
+              buttons={[
+                { label: "Approve & Unban", emoji: "✅", style: 3 },
+                { label: "Approve Only", emoji: "✅", style: 2 },
+                { label: "Deny", emoji: "❌", style: 4 },
+              ]}
+            />
+            <span className="field-hint">
+              Clicking Approve &amp; Unban executes the unban, logs a mod case, notifies the user by DM, and locks the embed buttons.
+            </span>
+          </div>
         </div>
       ) : null}
     </div>

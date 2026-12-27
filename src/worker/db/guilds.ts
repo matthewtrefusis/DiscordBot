@@ -1,15 +1,18 @@
 import {
   CLOSED_REPORT_RETENTION_DAYS,
   CLOSED_TICKET_RETENTION_DAYS,
+  DEFAULT_APPEAL_FORM_CONFIG,
   DEFAULT_COMPANION_GUILD_CONFIG,
   DEFAULT_MODULES,
   FAILED_ANNOUNCEMENT_RETENTION_DAYS,
   MAX_MOD_CASES_PER_GUILD,
   MOD_CASE_RETENTION_DAYS,
+  normalizeAppealFormConfig,
   normalizeCompanionGuildConfig,
 } from "../../shared/discord-constants";
 import type {
   ActivityEvent,
+  AppealFormConfig,
   CompanionGuildConfig,
   GuildConfig,
   GuildOverviewStats,
@@ -43,6 +46,16 @@ function parseCompanion(raw: string | null | undefined): CompanionGuildConfig {
     return normalizeCompanionGuildConfig(JSON.parse(raw));
   } catch {
     return normalizeCompanionGuildConfig(DEFAULT_COMPANION_GUILD_CONFIG);
+  }
+}
+
+function parseAppeals(raw: string | null | undefined): AppealFormConfig {
+  if (!raw) return normalizeAppealFormConfig(DEFAULT_APPEAL_FORM_CONFIG);
+  try {
+    const parsed = JSON.parse(raw) as { appeals?: unknown } | null;
+    return normalizeAppealFormConfig(parsed?.appeals);
+  } catch {
+    return normalizeAppealFormConfig(DEFAULT_APPEAL_FORM_CONFIG);
   }
 }
 
@@ -88,6 +101,7 @@ export async function getGuildConfig(
       modDmEnabled: false,
       modAppealUrl: null,
       companion: normalizeCompanionGuildConfig(DEFAULT_COMPANION_GUILD_CONFIG),
+      appeals: normalizeAppealFormConfig(DEFAULT_APPEAL_FORM_CONFIG),
       modules: { ...DEFAULT_MODULES },
       updatedAt: 0,
     };
@@ -106,6 +120,7 @@ export async function getGuildConfig(
     modDmEnabled: row.mod_dm_enabled === 1,
     modAppealUrl: row.mod_appeal_url ?? null,
     companion: parseCompanion(row.companion_json),
+    appeals: parseAppeals(row.companion_json),
     modules: parseModules(row.modules_json),
     updatedAt: row.updated_at,
   };
@@ -123,6 +138,7 @@ export interface GuildConfigPatch {
   modDmEnabled?: boolean;
   modAppealUrl?: string | null;
   companion?: CompanionGuildConfig;
+  appeals?: AppealFormConfig;
   modules?: Partial<ModuleToggles>;
 }
 
@@ -170,6 +186,10 @@ export async function upsertGuildConfig(
       patch.companion !== undefined
         ? normalizeCompanionGuildConfig(patch.companion)
         : current.companion,
+    appeals:
+      patch.appeals !== undefined
+        ? normalizeAppealFormConfig(patch.appeals)
+        : current.appeals,
     modules: {
       ...current.modules,
       ...(patch.modules ?? {}),
@@ -212,7 +232,7 @@ export async function upsertGuildConfig(
       next.streamDefaultTemplate,
       next.modDmEnabled ? 1 : 0,
       next.modAppealUrl,
-      JSON.stringify(next.companion),
+      JSON.stringify({ ...next.companion, appeals: next.appeals }),
       JSON.stringify(next.modules),
       next.updatedAt,
     )

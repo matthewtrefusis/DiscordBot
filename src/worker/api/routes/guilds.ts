@@ -286,6 +286,7 @@ guildsRoutes.get("/:guildId/export", requireGuildAdmin, async (c) => {
       modDmEnabled: config.modDmEnabled,
       modAppealUrl: config.modAppealUrl,
       companion: config.companion,
+      appeals: config.appeals,
       modules: config.modules,
     },
     faqs: faqs.map((f) => ({

@@ -1,4 +1,5 @@
 import type {
+  AppealType,
   AuthMeResponse,
   CompanionGuildStatusResponse,
   CompanionPresenceConfig,
@@ -15,6 +16,7 @@ import type {
   ModerationAction,
   ModerationCase,
   PruneResult,
+  PublicAppealPageResponse,
   Report,
   ReportStatus,
   RolePanel,
@@ -74,6 +76,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   authMe: () => request<AuthMeResponse>("/api/auth/me"),
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+
+  getPublicAppeal: (guildId: string) =>
+    request<PublicAppealPageResponse>(`/api/appeals/${guildId}`),
+  submitAppeal: (
+    guildId: string,
+    payload: { appealType: AppealType; answers: string[] },
+  ) =>
+    request<{ ok: boolean; appealId: string; cooldownUntil: number }>(
+      `/api/appeals/${guildId}`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
 
   listGuilds: (refresh = false) =>
     request<{ guilds: ManageableGuild[] }>(

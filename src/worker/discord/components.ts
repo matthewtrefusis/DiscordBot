@@ -467,5 +467,69 @@ export async function handleComponentInteraction(
     }
   }
 
+  // Stateless moderation appeal review buttons -> open staff note modal
+  const appealMatch = /^appeal:act:(unban|untimeout|approve|deny):(\d{17,20}):([A-Z0-9]{6,12})$/.exec(
+    customId,
+  );
+  if (appealMatch) {
+    const [, action, targetUserId, appealId] = appealMatch;
+    const allowed =
+      action === "unban"
+        ? hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.BAN_MEMBERS)
+        : action === "untimeout"
+          ? hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.MODERATE_MEMBERS)
+          : hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.MODERATE_MEMBERS) ||
+            hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.BAN_MEMBERS) ||
+            hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.MANAGE_GUILD);
+    if (!allowed) {
+      const reqLabel =
+        action === "unban"
+          ? "Ban Members"
+          : action === "untimeout"
+            ? "Moderate Members"
+            : "Moderate Members, Ban Members, or Manage Server";
+      return ephemeralMessage(`You need the **${reqLabel}** permission to review this appeal.`);
+    }
+
+    const msg = isRecord(ctx.interaction.message) ? ctx.interaction.message : null;
+    const msgId = msg && typeof msg.id === "string" && /^\d{17,20}$/.test(msg.id)
+      ? msg.id
+      : "0";
+
+    const titles: Record<string, string> = {
+      unban: "Approve & Unban Appeal",
+      untimeout: "Approve & Remove Timeout",
+      approve: "Approve Appeal",
+      deny: "Deny Appeal",
+    };
+
+    return Response.json({
+      type: 9,
+      data: {
+        custom_id: `appeal:review:${action}:${targetUserId}:${appealId}:${msgId}`,
+        title: titles[action],
+        components: [
+          {
+            type: 1,
+            components: [
+              {
+                type: 4,
+                custom_id: "note",
+                style: 2,
+                label: "Staff Note (sent to user if DMs are open)",
+                max_length: 500,
+                required: false,
+                placeholder:
+                  action === "deny"
+                    ? "Optional explanation or when they may re-appeal."
+                    : "Optional welcome-back or decision note.",
+              },
+            ],
+          },
+        ],
+      },
+    });
+  }
+
   return ephemeralMessage("This button interaction is not supported.");
 }

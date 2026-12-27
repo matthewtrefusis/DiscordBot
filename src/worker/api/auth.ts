@@ -25,7 +25,12 @@ import { errorMessage, logError } from "../lib/logger";
 
 export const SESSION_COOKIE_NAME = "discordbot_session";
 const STATE_COOKIE_NAME = "discordbot_oauth_state";
+const OAUTH_NEXT_COOKIE_NAME = "discordbot_oauth_next";
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+export function isSafeOAuthNextPath(value: string | undefined): value is string {
+  return typeof value === "string" && /^\/appeal\/\d{17,20}$/.test(value);
+}
 
 export interface SessionData {
   u: AuthSessionUser;
@@ -214,6 +219,19 @@ authRoutes.get("/login", async (c) => {
     secure: isSecureRequest(c.req.url),
   });
 
+  const next = c.req.query("next");
+  if (isSafeOAuthNextPath(next)) {
+    setCookie(c, OAUTH_NEXT_COOKIE_NAME, next, {
+      httpOnly: true,
+      sameSite: "Lax",
+      path: "/",
+      maxAge: 600,
+      secure: isSecureRequest(c.req.url),
+    });
+  } else {
+    deleteCookie(c, OAUTH_NEXT_COOKIE_NAME, { path: "/" });
+  }
+
   const redirectUri = `${new URL(c.req.url).origin}/api/auth/callback`;
   const authorizeUrl = new URL("https://discord.com/oauth2/authorize");
   authorizeUrl.searchParams.set("client_id", clientId);
@@ -235,8 +253,10 @@ authRoutes.get("/callback", async (c) => {
   const code = c.req.query("code");
   const state = c.req.query("state");
   const expectedState = getCookie(c, STATE_COOKIE_NAME);
+  const nextPath = getCookie(c, OAUTH_NEXT_COOKIE_NAME);
 
   deleteCookie(c, STATE_COOKIE_NAME, { path: "/" });
+  deleteCookie(c, OAUTH_NEXT_COOKIE_NAME, { path: "/" });
 
   if (!code || !state || !expectedState) {
     return c.json({ error: "Invalid or missing OAuth state." }, 400);
@@ -280,10 +300,13 @@ authRoutes.get("/callback", async (c) => {
       secure: isSecureRequest(c.req.url),
     });
 
-    return c.redirect("/guilds", 302);
+    return c.redirect(isSafeOAuthNextPath(nextPath) ? nextPath : "/guilds", 302);
   } catch (error) {
     logError("Discord OAuth callback failed", { error: errorMessage(error) });
-    return c.redirect("/?auth=error", 302);
+    return c.redirect(
+      isSafeOAuthNextPath(nextPath) ? `${nextPath}?auth=error` : "/?auth=error",
+      302,
+    );
   }
 });
 

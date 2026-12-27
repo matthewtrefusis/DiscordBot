@@ -118,6 +118,32 @@ export const companionHeartbeatSchema = z.object({
   version: z.string().trim().min(1).max(40),
 });
 
+export const appealQuestionSchema = z.object({
+  label: z
+    .string()
+    .trim()
+    .min(3, "Question label must be at least 3 characters.")
+    .max(140),
+  required: z.boolean(),
+});
+
+export const appealFormConfigSchema = z.object({
+  enabled: z.boolean(),
+  channelId: snowflakeSchema.nullable(),
+  requireBan: z.boolean(),
+  cooldownHours: z.number().int().min(1).max(168),
+  introText: z.string().trim().min(1, "Intro text is required.").max(800),
+  questions: z
+    .array(appealQuestionSchema)
+    .min(1, "Add at least one question.")
+    .max(5, "Up to 5 questions are supported."),
+});
+
+export const appealSubmitSchema = z.object({
+  appealType: z.enum(["ban", "timeout", "warn", "kick", "other"]).default("ban"),
+  answers: z.array(z.string().trim().max(1000)).min(1).max(5),
+});
+
 export const guildConfigUpdateSchema = z.object({
   modLogChannelId: nullableSnowflakeSchema,
   reportsChannelId: nullableSnowflakeSchema,
@@ -130,6 +156,7 @@ export const guildConfigUpdateSchema = z.object({
   modDmEnabled: z.boolean().optional(),
   modAppealUrl: httpsUrlSchema.or(z.literal("")).nullable().optional(),
   companion: companionGuildConfigSchema.optional(),
+  appeals: appealFormConfigSchema.optional(),
   modules: moduleTogglesSchema.optional(),
 });
 

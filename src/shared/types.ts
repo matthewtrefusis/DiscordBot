@@ -25,6 +25,7 @@ export interface GuildConfig {
   modDmEnabled: boolean;
   modAppealUrl: string | null;
   companion: CompanionGuildConfig;
+  appeals: AppealFormConfig;
   modules: ModuleToggles;
   updatedAt: number;
 }
@@ -409,4 +410,51 @@ export interface CompanionGuildStatusResponse {
   status: CompanionHeartbeat | null;
   presence: CompanionPresenceConfig;
   config: CompanionGuildConfig;
+}
+
+export type AppealType = "ban" | "timeout" | "warn" | "kick" | "other";
+
+export interface AppealQuestion {
+  label: string;
+  required: boolean;
+}
+
+export interface AppealFormConfig {
+  enabled: boolean;
+  channelId: string | null;
+  requireBan: boolean;
+  cooldownHours: number;
+  introText: string;
+  questions: AppealQuestion[];
+}
+
+export interface PublicAppealCaseSummary {
+  caseNumber: number;
+  action: ModerationAction;
+  reason: string;
+  createdAt: number;
+}
+
+export interface PublicAppealEligibility {
+  isBanned: boolean;
+  banReason: string | null;
+  banCheckUnavailable: boolean;
+  isTimedOut: boolean;
+  timeoutUntil: string | null;
+  recentCases: PublicAppealCaseSummary[];
+  cooldownUntil: number | null;
+  canSubmit: boolean;
+}
+
+export interface PublicAppealPageResponse {
+  enabled: boolean;
+  guild: { id: string; name: string; icon: string | null };
+  requireBan: boolean;
+  cooldownHours: number;
+  introText: string;
+  questions: AppealQuestion[];
+  authenticated: boolean;
+  oauthConfigured: boolean;
+  user: AuthSessionUser | null;
+  eligibility: PublicAppealEligibility | null;
 }

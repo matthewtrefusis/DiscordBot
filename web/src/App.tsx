@@ -16,6 +16,7 @@ import { EmbedsPage } from "./pages/EmbedsPage";
 import { TicketsReportsPage } from "./pages/TicketsReportsPage";
 import { CommunityToolsPage } from "./pages/CommunityToolsPage";
 import { GatewayPage } from "./pages/GatewayPage";
+import { AppealFormPage } from "./pages/AppealFormPage";
 
 const EMPTY_META: DiscordGuildMeta = {
   channels: [],
@@ -25,11 +26,15 @@ const EMPTY_META: DiscordGuildMeta = {
 };
 
 function parseRoute(): {
-  view: "landing" | "guilds" | "dashboard";
+  view: "landing" | "guilds" | "dashboard" | "appeal";
   guildId: string | null;
   section: DashboardSection;
 } {
   const path = window.location.pathname;
+  const appealMatch = /^\/appeal\/(\d{17,20})\/?$/.exec(path);
+  if (appealMatch) {
+    return { view: "appeal", guildId: appealMatch[1], section: "overview" };
+  }
   const dashMatch = /^\/guilds\/(\d{17,20})(?:\/(overview|streams|embeds|tickets|community|gateway))?/.exec(
     path,
   );
@@ -111,10 +116,10 @@ export function App() {
   );
 
   useEffect(() => {
-    if (auth?.authenticated) {
+    if (auth?.authenticated && route.view !== "appeal") {
       void loadGuilds(false);
     }
-  }, [auth?.authenticated, loadGuilds]);
+  }, [auth?.authenticated, route.view, loadGuilds]);
 
   const loadDashboard = useCallback(
     async (guildId: string, refreshMeta = false) => {
@@ -151,6 +156,15 @@ export function App() {
     navigate("/");
   };
 
+  const handleLogoutStay = async () => {
+    await api.logout().catch(() => {});
+    setAuth((prev) =>
+      prev ? { ...prev, authenticated: false, user: null } : null,
+    );
+    setGuilds([]);
+    setOverview(null);
+  };
+
   if (!auth) {
     return (
       <div className="center-screen">
@@ -160,6 +174,24 @@ export function App() {
   }
 
   const authError = new URLSearchParams(window.location.search).get("auth") === "error";
+
+  if (route.view === "appeal" && route.guildId) {
+    return (
+      <>
+        <AppealFormPage
+          guildId={route.guildId}
+          auth={auth}
+          authError={authError}
+          onLogoutStay={handleLogoutStay}
+          notify={notify}
+        />
+        <ToastStack
+          toasts={toasts}
+          onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))}
+        />
+      </>
+    );
+  }
 
   if (!auth.authenticated || !auth.user) {
     return (

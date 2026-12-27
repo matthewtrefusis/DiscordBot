@@ -215,6 +215,20 @@ export async function runGuildHealthCheck(
     ],
   });
 
+  if (config.appeals.enabled) {
+    checkChannel({
+      id: "appeals-channel",
+      area: "Appeals",
+      label: "Appeal Form Review Channel",
+      channelId: config.appeals.channelId,
+      required: [
+        { bit: DISCORD_PERMISSIONS.VIEW_CHANNEL, label: "View Channel" },
+        { bit: DISCORD_PERMISSIONS.SEND_MESSAGES, label: "Send Messages" },
+        { bit: DISCORD_PERMISSIONS.EMBED_LINKS, label: "Embed Links" },
+      ],
+    });
+  }
+
   // Server-level moderation permissions
   const missingMod = checkBits(basePerms, [
     { bit: DISCORD_PERMISSIONS.KICK_MEMBERS, label: "Kick Members" },

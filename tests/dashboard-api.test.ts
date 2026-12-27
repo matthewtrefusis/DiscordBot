@@ -5,6 +5,7 @@ import type { AppEnv } from "../src/worker/env";
 import { encryptSessionPayload } from "../src/worker/lib/crypto";
 import { SESSION_COOKIE_NAME } from "../src/worker/api/auth";
 import { closeTicket, createTicket } from "../src/worker/db/tickets";
+import { createModerationCase } from "../src/worker/db/moderation";
 
 const GUILD_ID = "111111111111111111";
 const OTHER_GUILD_ID = "222222222222222222";
@@ -25,9 +26,13 @@ function makeEnv(): AppEnv {
   };
 }
 
-async function sessionCookieHeader(accessToken = "discord-user-access-token"): Promise<string> {
+async function sessionCookieHeader(
+  accessToken = "discord-user-access-token",
+  userId = "555555555555555555",
+  username = "matthew",
+): Promise<string> {
   const token = await encryptSessionPayload(CLIENT_SECRET, {
-    u: { id: "555555555555555555", username: "matthew", globalName: "Matthew", avatar: null },
+    u: { id: userId, username, globalName: username, avatar: null },
     at: accessToken,
     exp: Date.now() + 3600_000,
   });
@@ -785,5 +790,270 @@ describe("Dashboard API & Stateless AES-GCM OAuth2", () => {
     expect(statusJson.status?.arch).toBe("arm64");
     expect(statusJson.status?.memoryMb).toBe(92.4);
     expect(statusJson.presence.status).toBe("dnd");
+  });
+
+  it("handles public Appeal Form config, OAuth next redirect, eligibility/cooldown checks, and Discord submission", async () => {
+    const syncSecret = "appeal-sync-secret-for-tests";
+    const testEnv: AppEnv = {
+      ...makeEnv(),
+      COMPANION_SYNC_SECRET: syncSecret,
+    };
+    const appealGuildId = "121212121212121212";
+    const reviewChannelId = "343434343434343434";
+    const bannedUserId = "676767676767676767";
+    const cleanUserId = "787878787878787878";
+
+    // 1. OAuth login ?next=... only allows /appeal/:guildId
+    const encodedAppealPath = encodeURIComponent(`/appeal/${appealGuildId}`);
+    const safeLogin = await call(testEnv, `/api/auth/login?next=/appeal/${appealGuildId}`);
+    expect(safeLogin.status).toBe(302);
+    expect(safeLogin.headers.get("set-cookie") ?? "").toContain(`discordbot_oauth_next=${encodedAppealPath}`);
+
+    for (const badNext of ["https://evil.com", "//evil.com", "/guilds"]) {
+      const badLogin = await call(testEnv, `/api/auth/login?next=${encodeURIComponent(badNext)}`);
+      expect(badLogin.status).toBe(302);
+      const setCookie = badLogin.headers.get("set-cookie") ?? "";
+      expect(setCookie).not.toContain(`discordbot_oauth_next=${badNext}`);
+      expect(setCookie).not.toContain(`discordbot_oauth_next=${encodeURIComponent(badNext)}`);
+    }
+
+    const adminCookie = await sessionCookieHeader("appeal-admin-tok", "555555555555555555", "matthew");
+    const bannedCookie = await sessionCookieHeader("appeal-banned-tok", bannedUserId, "banneduser");
+    const cleanCookie = await sessionCookieHeader("appeal-clean-tok", cleanUserId, "cleanuser");
+
+    let postedAppealPayload: {
+      embeds?: Array<{ title?: string; fields?: Array<{ name: string; value: string }> }>;
+      components?: Array<{ components?: Array<{ custom_id?: string; label?: string }> }>;
+    } | null = null;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/oauth2/token")) {
+        return Response.json({
+          access_token: "cb-tok",
+          expires_in: 3600,
+          token_type: "Bearer",
+        });
+      }
+      if (url.endsWith("/users/@me")) {
+        return Response.json({ id: bannedUserId, username: "banneduser" });
+      }
+      if (url.includes("/users/@me/guilds")) {
+        return Response.json([
+          { id: appealGuildId, name: "Appeal Lounge", permissions: "32", owner: true },
+        ]);
+      }
+      if (url.includes(`/guilds/${appealGuildId}?with_counts=true`)) {
+        return Response.json({
+          id: appealGuildId,
+          name: "Appeal Lounge",
+          icon: null,
+          approximate_member_count: 50,
+        });
+      }
+      if (url.endsWith(`/guilds/${appealGuildId}/bans/${bannedUserId}`)) {
+        return Response.json({
+          reason: "Spamming links",
+          user: { id: bannedUserId, username: "banneduser" },
+        });
+      }
+      if (url.endsWith(`/guilds/${appealGuildId}/bans/${cleanUserId}`)) {
+        return Response.json({ message: "Unknown Ban" }, { status: 404 });
+      }
+      if (url.endsWith(`/guilds/${appealGuildId}/members/${cleanUserId}`)) {
+        return Response.json({ roles: [], communication_disabled_until: null });
+      }
+      if (url.endsWith(`/channels/${reviewChannelId}/messages`) && init?.method === "POST") {
+        postedAppealPayload = JSON.parse(String(init.body));
+        return Response.json({ id: "appeal-msg-1" });
+      }
+      return Response.json({ id: "ok" });
+    });
+
+    const cbRes = await call(testEnv, "/api/auth/callback?code=abc&state=st1", {
+      headers: {
+        Cookie: `discordbot_oauth_state=st1; discordbot_oauth_next=${encodedAppealPath}`,
+      },
+    });
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get("location")).toBe(`/appeal/${appealGuildId}`);
+
+    // Seed a moderation case for bannedUserId (verify moderator info is NOT exposed publicly)
+    await createModerationCase(testEnv.DB, {
+      guildId: appealGuildId,
+      action: "ban",
+      targetId: bannedUserId,
+      targetTag: "banneduser",
+      moderatorId: "999999999999999991",
+      moderatorTag: "secretmod",
+      reason: "Spamming links",
+    });
+
+    // 2. Save appeals config via guild config PATCH
+    const cfgRes = await call(testEnv, `/api/guilds/${appealGuildId}/config`, {
+      method: "PATCH",
+      headers: {
+        Cookie: adminCookie,
+        "Content-Type": "application/json",
+        "X-Requested-With": "fetch",
+      },
+      body: JSON.stringify({
+        appeals: {
+          enabled: true,
+          channelId: reviewChannelId,
+          requireBan: true,
+          cooldownHours: 12,
+          introText: "Explain your appeal below.",
+          questions: [
+            { label: "Why were you banned?", required: true },
+            { label: "Why should we unban you?", required: true },
+          ],
+        },
+      }),
+    });
+    expect(cfgRes.status).toBe(200);
+
+    // Export includes appeals; /api/companion/sync MUST NOT leak appeals
+    const exportRes = await call(testEnv, `/api/guilds/${appealGuildId}/export`, {
+      headers: { Cookie: adminCookie },
+    });
+    expect(exportRes.status).toBe(200);
+    const exportJson = (await exportRes.json()) as {
+      config: { appeals?: { enabled: boolean; channelId: string } };
+    };
+    expect(exportJson.config.appeals?.enabled).toBe(true);
+    expect(exportJson.config.appeals?.channelId).toBe(reviewChannelId);
+
+    const syncRes = await call(testEnv, "/api/companion/sync", {
+      headers: { Authorization: `Bearer ${syncSecret}` },
+    });
+    expect(syncRes.status).toBe(200);
+    const syncJson = (await syncRes.json()) as {
+      guilds: Record<string, { companion: Record<string, unknown> }>;
+    };
+    expect("appeals" in syncJson.guilds[appealGuildId].companion).toBe(false);
+
+    // 3. Public GET unauthenticated -> returns enabled + questions, never leaks channelId
+    const pubRes = await call(testEnv, `/api/appeals/${appealGuildId}`);
+    expect(pubRes.status).toBe(200);
+    const pubJson = (await pubRes.json()) as Record<string, unknown>;
+    expect(pubJson.enabled).toBe(true);
+    expect(pubJson.authenticated).toBe(false);
+    expect("channelId" in pubJson).toBe(false);
+    expect(JSON.stringify(pubJson)).not.toContain(reviewChannelId);
+
+    // 4. Non-banned user sees canSubmit: false and gets 403 on POST
+    const cleanGet = await call(testEnv, `/api/appeals/${appealGuildId}`, {
+      headers: { Cookie: cleanCookie },
+    });
+    expect(cleanGet.status).toBe(200);
+    const cleanJson = (await cleanGet.json()) as {
+      eligibility: { isBanned: boolean; canSubmit: boolean };
+    };
+    expect(cleanJson.eligibility.isBanned).toBe(false);
+    expect(cleanJson.eligibility.canSubmit).toBe(false);
+
+    const cleanPost = await call(testEnv, `/api/appeals/${appealGuildId}`, {
+      method: "POST",
+      headers: {
+        Cookie: cleanCookie,
+        "Content-Type": "application/json",
+        "X-Requested-With": "fetch",
+      },
+      body: JSON.stringify({
+        appealType: "ban",
+        answers: ["I was not banned honestly", "Just testing the form submission"],
+      }),
+    });
+    expect(cleanPost.status).toBe(403);
+
+    // 5. Banned user sees live ban reason + recent case WITHOUT moderator tag/id
+    const bannedGet = await call(testEnv, `/api/appeals/${appealGuildId}`, {
+      headers: { Cookie: bannedCookie },
+    });
+    expect(bannedGet.status).toBe(200);
+    const bannedRaw = await bannedGet.text();
+    expect(bannedRaw).not.toContain("secretmod");
+    expect(bannedRaw).not.toContain("999999999999999991");
+    const bannedJson = JSON.parse(bannedRaw) as {
+      eligibility: {
+        isBanned: boolean;
+        banReason: string | null;
+        canSubmit: boolean;
+        recentCases: Array<{ action: string }>;
+      };
+    };
+    expect(bannedJson.eligibility.isBanned).toBe(true);
+    expect(bannedJson.eligibility.banReason).toBe("Spamming links");
+    expect(bannedJson.eligibility.canSubmit).toBe(true);
+    expect(bannedJson.eligibility.recentCases[0]?.action).toBe("ban");
+
+    // 6. Missing required answer -> 400
+    const badPost = await call(testEnv, `/api/appeals/${appealGuildId}`, {
+      method: "POST",
+      headers: {
+        Cookie: bannedCookie,
+        "Content-Type": "application/json",
+        "X-Requested-With": "fetch",
+      },
+      body: JSON.stringify({
+        appealType: "ban",
+        answers: ["Short", ""],
+      }),
+    });
+    expect(badPost.status).toBe(400);
+
+    // 7. Valid submission -> 201, posts embed + stateless Approve & Unban / Approve Only / Deny buttons
+    const okPost = await call(testEnv, `/api/appeals/${appealGuildId}`, {
+      method: "POST",
+      headers: {
+        Cookie: bannedCookie,
+        "Content-Type": "application/json",
+        "X-Requested-With": "fetch",
+      },
+      body: JSON.stringify({
+        appealType: "ban",
+        answers: [
+          "My account got compromised and posted spam links.",
+          "I enabled 2FA and changed my password.",
+        ],
+      }),
+    });
+    expect(okPost.status).toBe(201);
+    const okBody = (await okPost.json()) as {
+      ok: boolean;
+      appealId: string;
+      cooldownUntil: number;
+    };
+    expect(okBody.ok).toBe(true);
+    expect(okBody.appealId).toMatch(/^[A-F0-9]{8}$/);
+    expect(okBody.cooldownUntil).toBeGreaterThan(Date.now());
+    const submittedButtons =
+      (postedAppealPayload as {
+        components?: Array<{ components?: Array<{ custom_id?: string; label?: string }> }>;
+      } | null)?.components?.[0]?.components ?? [];
+    expect(submittedButtons.map((b) => b.custom_id)).toEqual([
+      `appeal:act:unban:${bannedUserId}:${okBody.appealId}`,
+      `appeal:act:approve:${bannedUserId}:${okBody.appealId}`,
+      `appeal:act:deny:${bannedUserId}:${okBody.appealId}`,
+    ]);
+
+    // 8. Immediate duplicate submission blocked by Edge Cache cooldown -> 429
+    const dupPost = await call(testEnv, `/api/appeals/${appealGuildId}`, {
+      method: "POST",
+      headers: {
+        Cookie: bannedCookie,
+        "Content-Type": "application/json",
+        "X-Requested-With": "fetch",
+      },
+      body: JSON.stringify({
+        appealType: "ban",
+        answers: [
+          "Trying again immediately after submitting.",
+          "Should be blocked by cooldown cache.",
+        ],
+      }),
+    });
+    expect(dupPost.status).toBe(429);
   });
 });

@@ -1,6 +1,9 @@
 import { DISCORD_BUTTON_STYLES } from "../../shared/discord-constants";
 import type {
+  AppealType,
+  AuthSessionUser,
   EmbedDraft,
+  ModerationAction,
   Report,
   RolePanel,
   Ticket,
@@ -400,6 +403,254 @@ export function formatTempVoiceControlsMessage(
             custom_id: `tvc:kick:${ownerId}`,
           },
         ],
+      },
+    ],
+    allowed_mentions: { parse: [] },
+  };
+}
+
+const APPEAL_TYPE_LABELS: Record<AppealType, string> = {
+  ban: "Ban Appeal",
+  timeout: "Timeout Appeal",
+  warn: "Warning Appeal",
+  kick: "Kick Appeal",
+  other: "Other",
+};
+
+export function formatAppealSubmissionMessage(params: {
+  appealId: string;
+  user: AuthSessionUser;
+  appealType: AppealType;
+  isBanned: boolean;
+  banReason: string | null;
+  isTimedOut: boolean;
+  timeoutUntil: string | null;
+  recentCases: Array<{
+    caseNumber: number;
+    action: ModerationAction;
+    reason: string;
+    createdAt: number;
+  }>;
+  qa: Array<{ question: string; answer: string }>;
+}): DiscordMessagePayload {
+  const displayName = params.user.globalName ?? params.user.username;
+  const avatarUrl = params.user.avatar
+    ? `https://cdn.discordapp.com/avatars/${params.user.id}/${params.user.avatar}.png?size=256`
+    : undefined;
+
+  let liveStatus = "Not currently banned or timed out";
+  if (params.isBanned) {
+    liveStatus = params.banReason
+      ? `🔨 **Banned** — ${params.banReason.slice(0, 300)}`
+      : "🔨 **Banned**";
+  } else if (params.isTimedOut) {
+    const untilSec = params.timeoutUntil
+      ? Math.floor(Date.parse(params.timeoutUntil) / 1000)
+      : null;
+    liveStatus = untilSec
+      ? `⏳ **Timed Out** (until <t:${untilSec}:f>)`
+      : "⏳ **Timed Out**";
+  }
+
+  const fields: Record<string, unknown>[] = [
+    {
+      name: "Appellant",
+      value: `<@${params.user.id}> (${displayName} · \`${params.user.username}\`)`,
+      inline: true,
+    },
+    { name: "User ID", value: `\`${params.user.id}\``, inline: true },
+    { name: "Appeal Type", value: APPEAL_TYPE_LABELS[params.appealType], inline: true },
+    { name: "Live Status", value: liveStatus, inline: false },
+  ];
+
+  if (params.recentCases.length > 0) {
+    const lines = params.recentCases.slice(0, 3).map((c) => {
+      const ts = Math.floor(c.createdAt / 1000);
+      const reason = c.reason ? c.reason.slice(0, 120) : "No reason provided";
+      return `• **#${c.caseNumber} ${c.action.toUpperCase()}** (<t:${ts}:R>): ${reason}`;
+    });
+    fields.push({
+      name: "Recent Mod History",
+      value: lines.join("\n").slice(0, 1024),
+      inline: false,
+    });
+  }
+
+  for (const item of params.qa) {
+    fields.push({
+      name: item.question.slice(0, 256),
+      value: (item.answer.trim() || "_No response_").slice(0, 1024),
+      inline: false,
+    });
+  }
+
+  const buttons: Record<string, unknown>[] = [];
+  if (params.isBanned || params.appealType === "ban") {
+    buttons.push(
+      {
+        type: 2,
+        style: DISCORD_BUTTON_STYLES.SUCCESS,
+        label: "Approve & Unban",
+        emoji: { name: "✅" },
+        custom_id: `appeal:act:unban:${params.user.id}:${params.appealId}`,
+      },
+      {
+        type: 2,
+        style: DISCORD_BUTTON_STYLES.SECONDARY,
+        label: "Approve Only",
+        emoji: { name: "✅" },
+        custom_id: `appeal:act:approve:${params.user.id}:${params.appealId}`,
+      },
+    );
+  } else if (params.isTimedOut || params.appealType === "timeout") {
+    buttons.push(
+      {
+        type: 2,
+        style: DISCORD_BUTTON_STYLES.SUCCESS,
+        label: "Approve & Untimeout",
+        emoji: { name: "✅" },
+        custom_id: `appeal:act:untimeout:${params.user.id}:${params.appealId}`,
+      },
+      {
+        type: 2,
+        style: DISCORD_BUTTON_STYLES.SECONDARY,
+        label: "Approve Only",
+        emoji: { name: "✅" },
+        custom_id: `appeal:act:approve:${params.user.id}:${params.appealId}`,
+      },
+    );
+  } else {
+    buttons.push({
+      type: 2,
+      style: DISCORD_BUTTON_STYLES.SUCCESS,
+      label: "Approve",
+      emoji: { name: "✅" },
+      custom_id: `appeal:act:approve:${params.user.id}:${params.appealId}`,
+    });
+  }
+  buttons.push({
+    type: 2,
+    style: DISCORD_BUTTON_STYLES.DANGER,
+    label: "Deny",
+    emoji: { name: "❌" },
+    custom_id: `appeal:act:deny:${params.user.id}:${params.appealId}`,
+  });
+
+  return {
+    embeds: [
+      {
+        title: `⚖️ Moderation Appeal · #${params.appealId}`,
+        color: 0xf59e0b,
+        ...(avatarUrl ? { thumbnail: { url: avatarUrl } } : {}),
+        fields,
+        footer: { text: "Pending Staff Review · Submitted via Web Appeal Form" },
+        timestamp: new Date().toISOString(),
+      },
+    ],
+    components: [{ type: 1, components: buttons }],
+    allowed_mentions: { parse: [] },
+  };
+}
+
+export function formatAppealResolvedMessage(params: {
+  existingEmbed?: Record<string, unknown>;
+  appealId: string;
+  targetUserId: string;
+  action: "unban" | "untimeout" | "approve" | "deny";
+  moderatorId: string;
+  moderatorTag: string;
+  note: string;
+}): DiscordMessagePayload {
+  const isDenied = params.action === "deny";
+  const decisionLabels = {
+    unban: "Approved & Unbanned",
+    untimeout: "Approved & Timeout Removed",
+    approve: "Approved",
+    deny: "Denied",
+  } as const;
+  const label = decisionLabels[params.action];
+  const baseFields = Array.isArray(params.existingEmbed?.fields)
+    ? (params.existingEmbed.fields as Record<string, unknown>[]).slice(0, 24)
+    : [{ name: "Appellant", value: `<@${params.targetUserId}>`, inline: true }];
+
+  const decisionText = params.note.trim()
+    ? `**${label}** by <@${params.moderatorId}>\n${params.note.trim().slice(0, 500)}`
+    : `**${label}** by <@${params.moderatorId}>`;
+
+  return {
+    embeds: [
+      {
+        ...(params.existingEmbed ?? {}),
+        title:
+          typeof params.existingEmbed?.title === "string"
+            ? params.existingEmbed.title
+            : `⚖️ Moderation Appeal · #${params.appealId}`,
+        color: isDenied ? 0xef4444 : 0x22c55e,
+        fields: [
+          ...baseFields,
+          { name: "Decision", value: decisionText.slice(0, 1024), inline: false },
+        ],
+        footer: { text: `Reviewed by ${params.moderatorTag} · Appeal #${params.appealId}` },
+        timestamp: new Date().toISOString(),
+      },
+    ],
+    components: [
+      {
+        type: 1,
+        components: [
+          {
+            type: 2,
+            style: isDenied ? DISCORD_BUTTON_STYLES.DANGER : DISCORD_BUTTON_STYLES.SUCCESS,
+            label,
+            emoji: { name: isDenied ? "❌" : "✅" },
+            custom_id: `appeal:done:${params.appealId}`,
+            disabled: true,
+          },
+        ],
+      },
+    ],
+    allowed_mentions: { parse: [] },
+  };
+}
+
+export function formatAppealDecisionDm(params: {
+  guildName: string;
+  appealId: string;
+  action: "unban" | "untimeout" | "approve" | "deny";
+  note: string;
+}): DiscordMessagePayload {
+  const isDenied = params.action === "deny";
+  const headlines = {
+    unban: "Appeal Approved · Unbanned",
+    untimeout: "Appeal Approved · Timeout Removed",
+    approve: "Appeal Approved",
+    deny: "Appeal Denied",
+  } as const;
+  const summaries = {
+    unban: `Your appeal (**#${params.appealId}**) in **${params.guildName}** has been approved and your ban has been lifted.`,
+    untimeout: `Your appeal (**#${params.appealId}**) in **${params.guildName}** has been approved and your timeout has been removed.`,
+    approve: `Your appeal (**#${params.appealId}**) in **${params.guildName}** has been approved by staff.`,
+    deny: `Your appeal (**#${params.appealId}**) in **${params.guildName}** was reviewed and denied by staff.`,
+  } as const;
+
+  return {
+    embeds: [
+      {
+        title: `⚖️ ${headlines[params.action]}`,
+        description: summaries[params.action],
+        color: isDenied ? 0xef4444 : 0x22c55e,
+        ...(params.note.trim()
+          ? {
+              fields: [
+                {
+                  name: "Staff Note",
+                  value: params.note.trim().slice(0, 1024),
+                  inline: false,
+                },
+              ],
+            }
+          : {}),
+        timestamp: new Date().toISOString(),
       },
     ],
     allowed_mentions: { parse: [] },

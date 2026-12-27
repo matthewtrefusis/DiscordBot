@@ -53,6 +53,12 @@ async function maybeDmModeratedUser(
       ? (ctx.interaction.guild as { name: string }).name
       : "a server";
 
+  const effectiveAppealUrl =
+    config.modAppealUrl ||
+    (config.appeals.enabled && config.appeals.channelId && ctx.guildId
+      ? `${new URL(ctx.requestUrl).origin}/appeal/${ctx.guildId}`
+      : null);
+
   const payload: Record<string, unknown> = {
     embeds: [
       {
@@ -68,7 +74,7 @@ async function maybeDmModeratedUser(
         timestamp: new Date().toISOString(),
       },
     ],
-    ...(config.modAppealUrl
+    ...(effectiveAppealUrl
       ? {
           components: [
             {
@@ -78,7 +84,7 @@ async function maybeDmModeratedUser(
                   type: 2,
                   style: DISCORD_BUTTON_STYLES.LINK,
                   label: "Submit Appeal",
-                  url: config.modAppealUrl,
+                  url: effectiveAppealUrl,
                 },
               ],
             },

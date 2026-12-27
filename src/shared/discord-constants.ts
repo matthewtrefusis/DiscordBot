@@ -327,3 +327,52 @@ export function normalizeCompanionGuildConfig(raw: unknown) {
     },
   };
 }
+
+export const DEFAULT_APPEAL_FORM_CONFIG = {
+  enabled: false,
+  channelId: null as string | null,
+  requireBan: false,
+  cooldownHours: 24,
+  introText:
+    "If you believe a moderation action was a mistake or you are ready to return and follow the server rules, complete the form below. Staff review every appeal carefully.",
+  questions: [
+    { label: "What happened and why were you moderated?", required: true },
+    { label: "Why should your appeal be accepted?", required: true },
+    { label: "Anything else you would like staff to know?", required: false },
+  ],
+};
+
+export function normalizeAppealFormConfig(raw: unknown) {
+  const obj = isPlainObject(raw) ? raw : {};
+  const d = DEFAULT_APPEAL_FORM_CONFIG;
+
+  const channelId =
+    typeof obj.channelId === "string" && /^\d{17,20}$/.test(obj.channelId)
+      ? obj.channelId
+      : null;
+
+  const introText =
+    typeof obj.introText === "string" && obj.introText.trim().length > 0
+      ? obj.introText.trim().slice(0, 800)
+      : d.introText;
+
+  const questions: Array<{ label: string; required: boolean }> = [];
+  if (Array.isArray(obj.questions)) {
+    for (const item of obj.questions) {
+      if (!isPlainObject(item)) continue;
+      const label = typeof item.label === "string" ? item.label.trim().slice(0, 140) : "";
+      if (label.length === 0) continue;
+      questions.push({ label, required: Boolean(item.required) });
+      if (questions.length >= 5) break;
+    }
+  }
+
+  return {
+    enabled: typeof obj.enabled === "boolean" ? obj.enabled : d.enabled,
+    channelId,
+    requireBan: typeof obj.requireBan === "boolean" ? obj.requireBan : d.requireBan,
+    cooldownHours: clampInt(obj.cooldownHours, 1, 168, d.cooldownHours),
+    introText,
+    questions: questions.length > 0 ? questions : d.questions.map((q) => ({ ...q })),
+  };
+}

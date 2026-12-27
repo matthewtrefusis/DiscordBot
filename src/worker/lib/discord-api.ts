@@ -181,6 +181,7 @@ export interface DiscordMemberRaw {
   user?: DiscordUser;
   roles: string[];
   permissions?: string;
+  communication_disabled_until?: string | null;
 }
 
 export interface DiscordMessageRaw {
@@ -213,11 +214,40 @@ export async function getBotGuilds(botToken: string): Promise<DiscordGuildRaw[]>
 export async function getGuild(
   botToken: string,
   guildId: string,
-): Promise<{ id: string; name: string; approximate_member_count?: number }> {
-  return discordRequest<{ id: string; name: string; approximate_member_count?: number }>({
+): Promise<{ id: string; name: string; icon?: string | null; approximate_member_count?: number }> {
+  return discordRequest<{
+    id: string;
+    name: string;
+    icon?: string | null;
+    approximate_member_count?: number;
+  }>({
     path: `/guilds/${encodeURIComponent(guildId)}?with_counts=true`,
     botToken,
   });
+}
+
+export async function getGuildBan(
+  botToken: string,
+  guildId: string,
+  userId: string,
+): Promise<
+  | { status: "banned"; reason: string | null }
+  | { status: "not_banned" }
+  | { status: "forbidden" }
+> {
+  try {
+    const res = await discordRequest<{ reason: string | null; user: DiscordUser }>({
+      path: `/guilds/${encodeURIComponent(guildId)}/bans/${encodeURIComponent(userId)}`,
+      botToken,
+    });
+    return { status: "banned", reason: res?.reason ?? null };
+  } catch (error) {
+    if (error instanceof DiscordApiError) {
+      if (error.status === 404) return { status: "not_banned" };
+      if (error.status === 403) return { status: "forbidden" };
+    }
+    throw error;
+  }
 }
 
 export async function getGuildChannels(
