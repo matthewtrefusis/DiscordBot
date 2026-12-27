@@ -19,7 +19,7 @@ install_node22() {
     local major
     major="$(node -p 'process.versions.node.split(".")[0]')"
     if [[ "${major}" -ge 22 ]]; then
-      echo "Node.js v$(node -v) already installed."
+      echo "Node.js $(node -v) already installed."
       return
     fi
   fi
@@ -42,7 +42,7 @@ install_node22() {
 install_node22
 
 if ! id -u "${SERVICE_USER}" >/dev/null 2>&1; then
-  useradd --system --no-create-home --shell /usr/sbin/nologin "${SERVICE_USER}"
+  useradd --system --no-create-home --home-dir "${INSTALL_DIR}" --shell /usr/sbin/nologin "${SERVICE_USER}"
 fi
 
 mkdir -p "${INSTALL_DIR}"
@@ -51,7 +51,7 @@ if [[ -f "${SRC_DIR}/package-lock.json" ]]; then
   cp "${SRC_DIR}/package-lock.json" "${INSTALL_DIR}/"
 fi
 cp "${SRC_DIR}/tsconfig.json" "${INSTALL_DIR}/"
-rm -rf "${INSTALL_DIR}/src" "${INSTALL_DIR}/dist"
+rm -rf "${INSTALL_DIR}/src" "${INSTALL_DIR}/dist" "${INSTALL_DIR}/node_modules" "${INSTALL_DIR}/.npm-cache"
 cp -r "${SRC_DIR}/src" "${INSTALL_DIR}/src"
 
 if [[ ! -f "${INSTALL_DIR}/.env" ]]; then
@@ -64,11 +64,12 @@ fi
 chown -R "${SERVICE_USER}:${SERVICE_USER}" "${INSTALL_DIR}"
 
 if [[ -f "${INSTALL_DIR}/package-lock.json" ]]; then
-  sudo -u "${SERVICE_USER}" npm ci --prefix "${INSTALL_DIR}"
+  sudo -u "${SERVICE_USER}" env HOME="${INSTALL_DIR}" npm_config_cache="${INSTALL_DIR}/.npm-cache" npm ci --prefix "${INSTALL_DIR}"
 else
-  sudo -u "${SERVICE_USER}" npm install --prefix "${INSTALL_DIR}"
+  sudo -u "${SERVICE_USER}" env HOME="${INSTALL_DIR}" npm_config_cache="${INSTALL_DIR}/.npm-cache" npm install --prefix "${INSTALL_DIR}"
 fi
-sudo -u "${SERVICE_USER}" npm run build --prefix "${INSTALL_DIR}"
+sudo -u "${SERVICE_USER}" env HOME="${INSTALL_DIR}" npm_config_cache="${INSTALL_DIR}/.npm-cache" npm run build --prefix "${INSTALL_DIR}"
+rm -rf "${INSTALL_DIR}/.npm-cache"
 
 cp "${SCRIPT_DIR}/matthews-bot-companion.service" /etc/systemd/system/matthews-bot-companion.service
 systemctl daemon-reload
