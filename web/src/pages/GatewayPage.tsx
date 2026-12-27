@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw, Save, Server, ShieldCheck, Sparkles, Users, X } from "lucide-react";
+import { RefreshCw, Save, Send, Server, ShieldCheck, Sparkles, Users, Volume2, X } from "lucide-react";
 import {
   DEFAULT_COMPANION_PRESENCE,
   EMBED_COLOR_PRESETS,
@@ -20,7 +20,7 @@ import { RoleSelect } from "../components/RoleSelect";
 import { DiscordPreview } from "../components/DiscordPreview";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 
-type Tab = "welcome" | "automod" | "presence";
+type Tab = "welcome" | "automod" | "tempvoice" | "presence";
 
 const WELCOME_VARS = ["{user}", "{username}", "{server}", "{memberCount}"] as const;
 
@@ -54,6 +54,7 @@ export function GatewayPage({
     config.companion.automod.allowedDomains.join(", "),
   );
   const [savingGuild, setSavingGuild] = useState(false);
+  const [testingWelcome, setTestingWelcome] = useState(false);
 
   const [presence, setPresence] = useState<CompanionPresenceConfig>({
     ...DEFAULT_COMPANION_PRESENCE,
@@ -101,6 +102,7 @@ export function GatewayPage({
           ...draft.automod,
           allowedDomains,
         },
+        tempVoice: draft.tempVoice,
       };
 
       const res = await api.updateConfig(guildId, { companion: nextCompanion });
@@ -118,6 +120,22 @@ export function GatewayPage({
       );
     } finally {
       setSavingGuild(false);
+    }
+  };
+
+  const handleTestWelcome = async () => {
+    if (!draft.welcome.channelId) return;
+    setTestingWelcome(true);
+    try {
+      const res = await api.testCompanionWelcome(guildId, draft.welcome);
+      notify("success", `Test welcome sent to #${channelName(res.channelId)}.`);
+    } catch (error) {
+      notify(
+        "error",
+        error instanceof Error ? error.message : "Could not send test welcome.",
+      );
+    } finally {
+      setTestingWelcome(false);
     }
   };
 
@@ -148,7 +166,7 @@ export function GatewayPage({
         <div>
           <h1 className="page-title">Gateway Server (Oracle Always Free)</h1>
           <p className="page-subtitle">
-            Hybrid companion handles persistent Discord presence, welcome/auto-roles, and real-time AutoMod — with zero Cloudflare KV and zero open OCI ports.
+            Hybrid companion handles persistent Discord presence, welcome/auto-roles, real-time AutoMod, and temp voice rooms — with zero Cloudflare KV and zero open OCI ports.
           </p>
         </div>
         <button
@@ -210,6 +228,15 @@ export function GatewayPage({
           onClick={() => setTab("automod")}
         >
           <ShieldCheck size={14} /> Real-Time AutoMod
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "tempvoice"}
+          className={`tab-btn ${tab === "tempvoice" ? "active" : ""}`}
+          onClick={() => setTab("tempvoice")}
+        >
+          <Volume2 size={14} /> Temp Voice
         </button>
         <button
           type="button"
@@ -436,7 +463,16 @@ export function GatewayPage({
               </div>
             </div>
 
-            <div className="row" style={{ justifyContent: "flex-end" }}>
+            <div className="row" style={{ justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => void handleTestWelcome()}
+                disabled={!draft.welcome.channelId || testingWelcome}
+              >
+                <Send size={14} />
+                {testingWelcome ? "Sending…" : "Send Test Welcome"}
+              </button>
               <button
                 type="button"
                 className="btn btn-primary"
@@ -752,6 +788,163 @@ export function GatewayPage({
               <Save size={15} />
               {savingGuild ? "Saving…" : "Save AutoMod Settings"}
             </button>
+          </div>
+        </div>
+      ) : null}
+
+      {tab === "tempvoice" ? (
+        <div className="grid-composer">
+          <div className="card stack-md">
+            <div className="row-between">
+              <div>
+                <h2 className="card-title">Join-to-Create Temp Voice</h2>
+                <p className="card-desc">
+                  Members join one lobby voice channel and get a personal voice room that auto-deletes when empty.
+                </p>
+              </div>
+              <ToggleSwitch
+                label="Enable temporary voice channels"
+                checked={draft.tempVoice.enabled}
+                onChange={(enabled) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    tempVoice: { ...prev.tempVoice, enabled },
+                  }))
+                }
+              />
+            </div>
+
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="field-label">Lobby Voice Channel</label>
+                <ChannelSelect
+                  value={draft.tempVoice.lobbyChannelId}
+                  channels={meta.voiceChannels}
+                  isVoice
+                  placeholder="Select lobby voice channel…"
+                  onChange={(lobbyChannelId) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      tempVoice: { ...prev.tempVoice, lobbyChannelId },
+                    }))
+                  }
+                />
+                {meta.voiceChannels.length === 0 ? (
+                  <span className="field-hint">
+                    No voice channels found — create a voice channel (e.g. ➕ Create VC) in Discord and refresh.
+                  </span>
+                ) : null}
+              </div>
+              <div className="field">
+                <label className="field-label">Category</label>
+                <ChannelSelect
+                  value={draft.tempVoice.categoryId}
+                  channels={meta.categories}
+                  isCategory
+                  placeholder="Same category as lobby"
+                  onChange={(categoryId) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      tempVoice: { ...prev.tempVoice, categoryId },
+                    }))
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="field-label">Room Name Template</label>
+                <input
+                  className="input"
+                  maxLength={80}
+                  placeholder="🔊 {username}'s VC"
+                  value={draft.tempVoice.nameTemplate}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      tempVoice: { ...prev.tempVoice, nameTemplate: e.target.value },
+                    }))
+                  }
+                />
+                <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                  <span className="field-hint">Variable:</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm mono"
+                    style={{ border: "1px solid var(--border-subtle)", padding: "2px 8px", fontSize: 12 }}
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        tempVoice: {
+                          ...prev.tempVoice,
+                          nameTemplate: prev.tempVoice.nameTemplate
+                            ? `${prev.tempVoice.nameTemplate}${prev.tempVoice.nameTemplate.endsWith(" ") ? "" : " "}{username}`
+                            : "{username}",
+                        },
+                      }))
+                    }
+                  >
+                    {"{username}"}
+                  </button>
+                </div>
+              </div>
+              <div className="field">
+                <label className="field-label">Default User Limit</label>
+                <input
+                  type="number"
+                  className="input"
+                  min={0}
+                  max={99}
+                  value={draft.tempVoice.defaultUserLimit}
+                  onChange={(e) => {
+                    const next = Math.max(0, Math.min(99, Math.trunc(Number(e.target.value) || 0)));
+                    setDraft((prev) => ({
+                      ...prev,
+                      tempVoice: { ...prev.tempVoice, defaultUserLimit: next },
+                    }));
+                  }}
+                />
+                <span className="field-hint">0 = unlimited</span>
+              </div>
+            </div>
+
+            <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+              <span className="field-hint">
+                Requires <strong>Manage Channels</strong> &amp; <strong>Move Members</strong> permissions.
+              </span>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void handleSaveGuildConfig()}
+                disabled={savingGuild}
+              >
+                <Save size={15} />
+                {savingGuild ? "Saving…" : "Save Temp Voice Settings"}
+              </button>
+            </div>
+          </div>
+
+          <div className="card stack-sm">
+            <h2 className="card-title">Live Controls Preview</h2>
+            <DiscordPreview
+              content={`Created **${(draft.tempVoice.nameTemplate || "🔊 {username}'s VC").replaceAll("{username}", "Matthew")}**`}
+              embed={{
+                title: "Voice Channel Controls",
+                description: `Room owner: @Matthew · Status: **Open** · Limit: **${draft.tempVoice.defaultUserLimit > 0 ? draft.tempVoice.defaultUserLimit : "Unlimited"}**`,
+                color: 0x6366f1,
+                footerText: "Controls are restricted to the room owner and moderators.",
+              }}
+              buttons={[
+                { label: "Lock", emoji: "🔒", style: 2 },
+                { label: "Rename", emoji: "✏️", style: 1 },
+                { label: "User Limit", emoji: "👥", style: 2 },
+                { label: "Kick Member", emoji: "👢", style: 4 },
+              ]}
+            />
+            <span className="field-hint">
+              Buttons run statelessly on Cloudflare Workers; the Oracle companion creates and cleans up empty rooms.
+            </span>
           </div>
         </div>
       ) : null}

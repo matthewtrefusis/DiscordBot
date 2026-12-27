@@ -124,7 +124,7 @@ describe("Discord Interactions Router", () => {
       discordCommandId: "123123123123123123",
     });
 
-    // /ping
+    // /ping (public-safe: Response Time + Server Status only, no internal infra names)
     const pingCtx = createExecutionContext();
     const pingRes = await worker.fetch(
       await signedPost(
@@ -142,13 +142,26 @@ describe("Discord Interactions Router", () => {
       pingCtx,
     );
     await waitOnExecutionContext(pingCtx);
-    const pingJson = (await pingRes.json()) as { type: number; data: { embeds: Array<{ title: string }> } };
+    const pingJson = (await pingRes.json()) as {
+      type: number;
+      data: { embeds: Array<{ title: string; fields: Array<{ name: string; value: string }> }> };
+    };
     expect(pingJson.type).toBe(4);
     expect(pingJson.data.embeds[0].title).toBe("Pong!");
+    expect(pingJson.data.embeds[0].fields.map((f) => f.name)).toEqual([
+      "Response Time",
+      "Server Status",
+    ]);
+    expect(pingJson.data.embeds[0].fields[0].value).toMatch(/^\d+ ms$/);
+    expect(pingJson.data.embeds[0].fields[1].value).toContain("Online");
+    const pingRaw = JSON.stringify(pingJson);
+    expect(pingRaw).not.toContain("Cloudflare");
+    expect(pingRaw).not.toContain("D1");
+    expect(pingRaw).not.toContain("KV");
 
-    // /help includes custom command & dashboard button
-    const helpCtx = createExecutionContext();
-    const helpRes = await worker.fetch(
+    // /help for regular member hides mod/stream commands and Dashboard button
+    const helpMemberCtx = createExecutionContext();
+    const helpMemberRes = await worker.fetch(
       await signedPost(
         "/",
         {
@@ -161,14 +174,86 @@ describe("Discord Interactions Router", () => {
         privateKey,
       ),
       testEnv,
-      helpCtx,
+      helpMemberCtx,
     );
-    await waitOnExecutionContext(helpCtx);
-    const helpJson = (await helpRes.json()) as {
-      data: { embeds: Array<{ fields: Array<{ value: string }> }>; components: Array<{ components: Array<{ url: string }> }> };
+    await waitOnExecutionContext(helpMemberCtx);
+    const helpMemberJson = (await helpMemberRes.json()) as {
+      data: {
+        embeds: Array<{ fields: Array<{ value: string }> }>;
+        components?: Array<{ components: Array<{ url: string }> }>;
+      };
     };
-    expect(helpJson.data.components[0].components[0].url).toBe("https://bot.example");
-    expect(helpJson.data.embeds[0].fields.some((f) => f.value.includes("/socials"))).toBe(true);
+    expect(helpMemberJson.data.components).toBeUndefined();
+    const memberValues = helpMemberJson.data.embeds[0].fields.map((f) => f.value).join("\n");
+    expect(memberValues).toContain("/socials");
+    expect(memberValues).not.toContain("/mod");
+    expect(memberValues).not.toContain("/stream");
+
+    // /help for manager includes Dashboard button, /stream, /mod, and Temp Voice lobby when enabled
+    await upsertGuildConfig(testEnv.DB, GUILD_ID, {
+      companion: {
+        welcome: {
+          enabled: false,
+          channelId: null,
+          message: "Welcome {user}!",
+          useEmbed: true,
+          embedColor: 0x6366f1,
+          autoRoleIds: [],
+          goodbyeEnabled: false,
+          goodbyeChannelId: null,
+          goodbyeMessage: "Goodbye {username}.",
+        },
+        automod: {
+          enabled: false,
+          antiSpamEnabled: true,
+          spamMaxMessages: 5,
+          spamIntervalSeconds: 6,
+          spamTimeoutSeconds: 300,
+          blockInvites: true,
+          blockLinks: false,
+          allowedDomains: [],
+          exemptRoleIds: [],
+          exemptChannelIds: [],
+          logViolations: true,
+        },
+        tempVoice: {
+          enabled: true,
+          lobbyChannelId: "700000000000000099",
+          categoryId: CATEGORY_ID,
+          nameTemplate: "🔊 {username}'s VC",
+          defaultUserLimit: 0,
+        },
+      },
+    });
+    const helpMgrCtx = createExecutionContext();
+    const helpMgrRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 2,
+          guild_id: GUILD_ID,
+          channel_id: CHANNEL_ID,
+          member: { user: { id: USER_ID, username: "admin" }, permissions: "32", roles: [] },
+          data: { type: 1, name: "help" },
+        },
+        privateKey,
+      ),
+      testEnv,
+      helpMgrCtx,
+    );
+    await waitOnExecutionContext(helpMgrCtx);
+    const helpMgrJson = (await helpMgrRes.json()) as {
+      data: {
+        embeds: Array<{ fields: Array<{ value: string }> }>;
+        components: Array<{ components: Array<{ url: string }> }>;
+      };
+    };
+    expect(helpMgrJson.data.components[0].components[0].url).toBe("https://bot.example");
+    const mgrValues = helpMgrJson.data.embeds[0].fields.map((f) => f.value).join("\n");
+    expect(mgrValues).toContain("/socials");
+    expect(mgrValues).toContain("/stream");
+    expect(mgrValues).toContain("/mod");
+    expect(mgrValues).toContain("<#700000000000000099>");
 
     // /faq autocomplete
     const faqAcCtx = createExecutionContext();
@@ -1076,5 +1161,293 @@ describe("Discord Interactions Router", () => {
     expect(
       await testEnv.DB.prepare("SELECT id FROM tickets WHERE id = ?").bind(missingChanTicket.id).first(),
     ).toBeNull();
+  });
+
+  it("handles stateless Temp Voice channel controls (lock/unlock, rename, limit, kick)", async () => {
+    const { privateKey, publicKeyHex } = await generateEd25519Keypair();
+    const testEnv = makeEnv(publicKeyHex);
+    const voiceChannelId = "700000000000000088";
+    const ownerId = USER_ID;
+    const connectBit = 1n << 20n;
+    const viewBit = 1n << 10n;
+
+    let currentlyLocked = false;
+    const permPuts: Array<{ target: string; body: { type: number; allow: string; deny: string } }> = [];
+    const channelPatches: Array<Record<string, unknown>> = [];
+    const memberPatches: Array<{ userId: string; body: Record<string, unknown> }> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith(`/channels/${voiceChannelId}`) && (!init?.method || init.method === "GET")) {
+        return Response.json({
+          id: voiceChannelId,
+          type: 2,
+          user_limit: 0,
+          permission_overwrites: currentlyLocked
+            ? [{ id: GUILD_ID, type: 0, allow: "0", deny: connectBit.toString() }]
+            : [],
+        });
+      }
+      if (url.includes(`/channels/${voiceChannelId}/permissions/`) && init?.method === "PUT") {
+        const target = url.split("/permissions/")[1]!;
+        const body = JSON.parse(String(init.body)) as { type: number; allow: string; deny: string };
+        permPuts.push({ target, body });
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith(`/channels/${voiceChannelId}`) && init?.method === "PATCH") {
+        channelPatches.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return Response.json({ id: voiceChannelId, type: 2 });
+      }
+      if (url.includes(`/guilds/${GUILD_ID}/members/`) && init?.method === "PATCH") {
+        const userId = url.split("/members/")[1]!;
+        memberPatches.push({ userId, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+        return Response.json({ user: { id: userId } });
+      }
+      return Response.json({ id: "ok" });
+    });
+
+    // 1. Non-owner without Manage Channels is denied
+    const deniedCtx = createExecutionContext();
+    const deniedRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: voiceChannelId,
+          member: { user: { id: TARGET_ID, username: "bob" }, permissions: "0", roles: [] },
+          data: { custom_id: `tvc:lock:${ownerId}` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      deniedCtx,
+    );
+    await waitOnExecutionContext(deniedCtx);
+    expect(((await deniedRes.json()) as { data: { content: string } }).data.content).toContain(
+      "Only the voice room owner or a moderator",
+    );
+    expect(permPuts).toHaveLength(0);
+
+    // 2. Owner locks room -> denies CONNECT for @everyone and ensures owner keeps VIEW + CONNECT
+    const lockCtx = createExecutionContext();
+    const lockRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: voiceChannelId,
+          member: { user: { id: ownerId, username: "alice" }, permissions: "0", roles: [] },
+          data: { custom_id: `tvc:lock:${ownerId}` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      lockCtx,
+    );
+    await waitOnExecutionContext(lockCtx);
+    const lockJson = (await lockRes.json()) as {
+      type: number;
+      data: { components: Array<{ components: Array<{ label: string }> }> };
+    };
+    expect(lockJson.type).toBe(7);
+    expect(lockJson.data.components[0].components[0].label).toBe("Unlock");
+    expect(permPuts[0].target).toBe(GUILD_ID);
+    expect((BigInt(permPuts[0].body.deny) & connectBit) !== 0n).toBe(true);
+    expect(permPuts[1].target).toBe(ownerId);
+    expect((BigInt(permPuts[1].body.allow) & (viewBit | connectBit)) === (viewBit | connectBit)).toBe(true);
+
+    // 3. Owner unlocks room
+    currentlyLocked = true;
+    const unlockCtx = createExecutionContext();
+    const unlockRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: voiceChannelId,
+          member: { user: { id: ownerId, username: "alice" }, permissions: "0", roles: [] },
+          data: { custom_id: `tvc:lock:${ownerId}` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      unlockCtx,
+    );
+    await waitOnExecutionContext(unlockCtx);
+    const unlockJson = (await unlockRes.json()) as {
+      type: number;
+      data: { components: Array<{ components: Array<{ label: string }> }> };
+    };
+    expect(unlockJson.type).toBe(7);
+    expect(unlockJson.data.components[0].components[0].label).toBe("Lock");
+    expect((BigInt(permPuts[2].body.deny) & connectBit) === 0n).toBe(true);
+
+    // 4. Rename button -> modal -> submit patches channel name
+    const renBtnCtx = createExecutionContext();
+    const renBtnRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: voiceChannelId,
+          member: { user: { id: ownerId, username: "alice" }, permissions: "0", roles: [] },
+          data: { custom_id: `tvc:rename:${ownerId}` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      renBtnCtx,
+    );
+    await waitOnExecutionContext(renBtnCtx);
+    expect(((await renBtnRes.json()) as { type: number; data: { custom_id: string } })).toMatchObject({
+      type: 9,
+      data: { custom_id: `tvc:modal:rename:${ownerId}` },
+    });
+
+    const renSubCtx = createExecutionContext();
+    const renSubRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 5,
+          guild_id: GUILD_ID,
+          channel_id: voiceChannelId,
+          member: { user: { id: ownerId, username: "alice" }, permissions: "0", roles: [] },
+          data: {
+            custom_id: `tvc:modal:rename:${ownerId}`,
+            components: [{ type: 1, components: [{ type: 4, custom_id: "name", value: "Chill Stream Chat" }] }],
+          },
+        },
+        privateKey,
+      ),
+      testEnv,
+      renSubCtx,
+    );
+    await waitOnExecutionContext(renSubCtx);
+    expect(((await renSubRes.json()) as { data: { content: string } }).data.content).toContain("Chill Stream Chat");
+    expect(channelPatches[0]).toEqual({ name: "Chill Stream Chat" });
+
+    // 5. User Limit button -> modal -> invalid rejected, valid patches user_limit
+    const limBtnCtx = createExecutionContext();
+    const limBtnRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: voiceChannelId,
+          member: { user: { id: ownerId, username: "alice" }, permissions: "0", roles: [] },
+          data: { custom_id: `tvc:limit:${ownerId}` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      limBtnCtx,
+    );
+    await waitOnExecutionContext(limBtnCtx);
+    expect(((await limBtnRes.json()) as { type: number; data: { custom_id: string } })).toMatchObject({
+      type: 9,
+      data: { custom_id: `tvc:modal:limit:${ownerId}` },
+    });
+
+    const limBadCtx = createExecutionContext();
+    const limBadRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 5,
+          guild_id: GUILD_ID,
+          channel_id: voiceChannelId,
+          member: { user: { id: ownerId, username: "alice" }, permissions: "0", roles: [] },
+          data: {
+            custom_id: `tvc:modal:limit:${ownerId}`,
+            components: [{ type: 1, components: [{ type: 4, custom_id: "limit", value: "abc" }] }],
+          },
+        },
+        privateKey,
+      ),
+      testEnv,
+      limBadCtx,
+    );
+    await waitOnExecutionContext(limBadCtx);
+    expect(((await limBadRes.json()) as { data: { content: string } }).data.content).toContain("whole number between");
+
+    const limOkCtx = createExecutionContext();
+    const limOkRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 5,
+          guild_id: GUILD_ID,
+          channel_id: voiceChannelId,
+          member: { user: { id: ownerId, username: "alice" }, permissions: "0", roles: [] },
+          data: {
+            custom_id: `tvc:modal:limit:${ownerId}`,
+            components: [{ type: 1, components: [{ type: 4, custom_id: "limit", value: "8" }] }],
+          },
+        },
+        privateKey,
+      ),
+      testEnv,
+      limOkCtx,
+    );
+    await waitOnExecutionContext(limOkCtx);
+    expect(((await limOkRes.json()) as { data: { content: string } }).data.content).toContain("**8**");
+    expect(channelPatches[1]).toEqual({ user_limit: 8 });
+
+    // 6. Kick button -> ephemeral user select -> selecting member denies CONNECT and disconnects
+    const kickBtnCtx = createExecutionContext();
+    const kickBtnRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: voiceChannelId,
+          member: { user: { id: ownerId, username: "alice" }, permissions: "0", roles: [] },
+          data: { custom_id: `tvc:kick:${ownerId}` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      kickBtnCtx,
+    );
+    await waitOnExecutionContext(kickBtnCtx);
+    const kickBtnJson = (await kickBtnRes.json()) as {
+      data: { flags: number; components: Array<{ components: Array<{ type: number; custom_id: string }> }> };
+    };
+    expect(kickBtnJson.data.flags).toBe(64);
+    expect(kickBtnJson.data.components[0].components[0]).toMatchObject({
+      type: 5,
+      custom_id: `tvc:kickselect:${ownerId}`,
+    });
+
+    const kickSelCtx = createExecutionContext();
+    const kickSelRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: voiceChannelId,
+          member: { user: { id: ownerId, username: "alice" }, permissions: "0", roles: [] },
+          data: { custom_id: `tvc:kickselect:${ownerId}`, values: [TARGET_ID] },
+        },
+        privateKey,
+      ),
+      testEnv,
+      kickSelCtx,
+    );
+    await waitOnExecutionContext(kickSelCtx);
+    expect(((await kickSelRes.json()) as { data: { content: string } }).data.content).toContain(`<@${TARGET_ID}>`);
+    expect(permPuts[3]).toMatchObject({
+      target: TARGET_ID,
+      body: { type: 1, allow: "0", deny: connectBit.toString() },
+    });
+    expect(memberPatches[0]).toEqual({ userId: TARGET_ID, body: { channel_id: null } });
   });
 });

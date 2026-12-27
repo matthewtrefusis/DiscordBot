@@ -5,11 +5,16 @@ import { SlidingWindowSpamTracker } from "./automod-logic.js";
 import { loadConfig } from "./config.js";
 import { handleAutoModMessage } from "./handlers/automod.js";
 import {
+  handleVoiceStateUpdate,
+  sweepEmptyTempVcs,
+} from "./handlers/temp-voice.js";
+import {
   handleGuildMemberAdd,
   handleGuildMemberRemove,
 } from "./handlers/welcome.js";
 import { applyPresence } from "./presence.js";
 import { ConfigSyncClient } from "./sync.js";
+import { TempVoiceStore } from "./temp-voice-logic.js";
 import { logError, logInfo } from "./types.js";
 
 const APP_VERSION = "1.0.0";
@@ -18,12 +23,14 @@ async function main(): Promise<void> {
   const cfg = loadConfig();
   const syncClient = new ConfigSyncClient(cfg);
   const spamTracker = new SlidingWindowSpamTracker();
+  const tempVoiceStore = new TempVoiceStore();
 
   const client = new Client({
     intents: [
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildMembers,
       GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.MessageContent,
     ],
     makeCache: Options.cacheWithLimits({
@@ -93,6 +100,7 @@ async function main(): Promise<void> {
     await syncClient.syncOnce();
     applyPresence(client, syncClient.getPresence());
     await sendBeat();
+    void sweepEmptyTempVcs(client, tempVoiceStore);
 
     syncTimer = setInterval(() => {
       void (async () => {
@@ -123,6 +131,15 @@ async function main(): Promise<void> {
       message,
       syncClient.getGuildEntry(message.guildId),
       spamTracker,
+    );
+  });
+
+  client.on(Events.VoiceStateUpdate, (oldState, newState) => {
+    void handleVoiceStateUpdate(
+      oldState,
+      newState,
+      syncClient.getGuildEntry(newState.guild.id),
+      tempVoiceStore,
     );
   });
 

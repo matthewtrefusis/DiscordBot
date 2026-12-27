@@ -586,17 +586,34 @@ describe("Dashboard API & Stateless AES-GCM OAuth2", () => {
       "X-Requested-With": "fetch",
     };
 
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    let postedWelcomePayload: {
+      content?: string;
+      embeds?: Array<{ title?: string; description?: string; footer?: { text?: string } }>;
+      allowed_mentions?: { parse: string[] };
+    } | null = null;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.includes("/users/@me/guilds")) {
         return Response.json([
           { id: GUILD_ID, name: "My Server", permissions: "32", owner: true },
         ]);
       }
+      if (url.includes(`/guilds/${GUILD_ID}?with_counts=true`)) {
+        return Response.json({
+          id: GUILD_ID,
+          name: "Creator Lounge",
+          approximate_member_count: 148,
+        });
+      }
+      if (url.endsWith(`/channels/${CHANNEL_ID}/messages`) && init?.method === "POST") {
+        postedWelcomePayload = JSON.parse(String(init.body));
+        return Response.json({ id: "welcome-preview-1" });
+      }
       return Response.json({ id: "ok" });
     });
 
-    // Update guild companion welcome + automod config
+    // Update guild companion welcome + automod + tempVoice config
     const cfgRes = await call(envWithSecret, `/api/guilds/${GUILD_ID}/config`, {
       method: "PATCH",
       headers: adminHeaders,
@@ -605,7 +622,7 @@ describe("Dashboard API & Stateless AES-GCM OAuth2", () => {
           welcome: {
             enabled: true,
             channelId: CHANNEL_ID,
-            message: "Welcome {user}!",
+            message: "Welcome {user} ({username}) to {server} #{memberCount}!",
             useEmbed: true,
             embedColor: 0x6366f1,
             autoRoleIds: [ROLE_ID],
@@ -626,10 +643,50 @@ describe("Dashboard API & Stateless AES-GCM OAuth2", () => {
             exemptChannelIds: [],
             logViolations: true,
           },
+          tempVoice: {
+            enabled: true,
+            lobbyChannelId: CHANNEL_ID,
+            categoryId: null,
+            nameTemplate: "🔊 {username}'s VC",
+            defaultUserLimit: 4,
+          },
         },
       }),
     });
     expect(cfgRes.status).toBe(200);
+
+    // Test Welcome returns 400 when no channel is selected
+    const badTestRes = await call(envWithSecret, `/api/guilds/${GUILD_ID}/companion/test-welcome`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        welcome: {
+          enabled: true,
+          channelId: null,
+          message: "Hi {user}!",
+          useEmbed: true,
+          embedColor: 0x6366f1,
+          autoRoleIds: [],
+          goodbyeEnabled: false,
+          goodbyeChannelId: null,
+          goodbyeMessage: "Bye {username}",
+        },
+      }),
+    });
+    expect(badTestRes.status).toBe(400);
+
+    // Test Welcome returns 200 and posts formatted [Test Preview] without pinging
+    const okTestRes = await call(envWithSecret, `/api/guilds/${GUILD_ID}/companion/test-welcome`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({}),
+    });
+    expect(okTestRes.status).toBe(200);
+    expect(await okTestRes.json()).toEqual({ ok: true, channelId: CHANNEL_ID });
+    expect(postedWelcomePayload?.content).toContain("[Test Preview]");
+    expect(postedWelcomePayload?.allowed_mentions).toEqual({ parse: [] });
+    expect(postedWelcomePayload?.embeds?.[0]?.title).toBe("Welcome to Creator Lounge!");
+    expect(postedWelcomePayload?.embeds?.[0]?.description).toContain("Creator Lounge #148!");
 
     // Update global presence via dashboard endpoint
     const presRes = await call(envWithSecret, `/api/guilds/${GUILD_ID}/companion/presence`, {
@@ -643,16 +700,25 @@ describe("Dashboard API & Stateless AES-GCM OAuth2", () => {
     });
     expect(presRes.status).toBe(200);
 
-    // Initial sync returns 200 + ETag + updated presence/guild config
+    // Initial sync returns 200 + weak W/"..." ETag + updated presence/guild config
     const sync1 = await call(envWithSecret, "/api/companion/sync", {
       headers: { Authorization: `Bearer ${syncSecret}` },
     });
     expect(sync1.status).toBe(200);
     const etag = sync1.headers.get("etag");
-    expect(etag).toBeTruthy();
+    expect(etag).toMatch(/^W\/"[a-f0-9]+"$/);
     const syncBody = (await sync1.json()) as {
       presence: { status: string; activityType: string; activityText: string };
-      guilds: Record<string, { companion: { welcome: { autoRoleIds: string[] }; automod: { spamMaxMessages: number } } }>;
+      guilds: Record<
+        string,
+        {
+          companion: {
+            welcome: { autoRoleIds: string[] };
+            automod: { spamMaxMessages: number };
+            tempVoice: { enabled: boolean; lobbyChannelId: string | null; defaultUserLimit: number };
+          };
+        }
+      >;
     };
     expect(syncBody.presence).toEqual({
       status: "dnd",
@@ -661,15 +727,30 @@ describe("Dashboard API & Stateless AES-GCM OAuth2", () => {
     });
     expect(syncBody.guilds[GUILD_ID].companion.welcome.autoRoleIds).toEqual([ROLE_ID]);
     expect(syncBody.guilds[GUILD_ID].companion.automod.spamMaxMessages).toBe(6);
+    expect(syncBody.guilds[GUILD_ID].companion.tempVoice).toMatchObject({
+      enabled: true,
+      lobbyChannelId: CHANNEL_ID,
+      defaultUserLimit: 4,
+    });
 
-    // Matching ETag returns 304 Not Modified
-    const sync304 = await call(envWithSecret, "/api/companion/sync", {
+    // Matching weak ETag returns 304 Not Modified
+    const sync304Weak = await call(envWithSecret, "/api/companion/sync", {
       headers: {
         Authorization: `Bearer ${syncSecret}`,
         "If-None-Match": etag!,
       },
     });
-    expect(sync304.status).toBe(304);
+    expect(sync304Weak.status).toBe(304);
+
+    // Matching strong ETag (without W/) also returns 304 Not Modified
+    const strongEtag = etag!.replace(/^W\//i, "");
+    const sync304Strong = await call(envWithSecret, "/api/companion/sync", {
+      headers: {
+        Authorization: `Bearer ${syncSecret}`,
+        "If-None-Match": strongEtag,
+      },
+    });
+    expect(sync304Strong.status).toBe(304);
 
     // Heartbeat persists and surfaces in GET /api/guilds/:guildId/companion
     const hbRes = await call(envWithSecret, "/api/companion/heartbeat", {

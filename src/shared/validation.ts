@@ -88,9 +88,24 @@ export const companionAutoModSchema = z.object({
   logViolations: z.boolean(),
 });
 
+export const companionTempVoiceSchema = z.object({
+  enabled: z.boolean(),
+  lobbyChannelId: snowflakeSchema.nullable(),
+  categoryId: snowflakeSchema.nullable(),
+  nameTemplate: z.string().trim().min(1, "Name template is required.").max(80),
+  defaultUserLimit: z.number().int().min(0).max(99),
+});
+
 export const companionGuildConfigSchema = z.object({
   welcome: companionWelcomeSchema,
   automod: companionAutoModSchema,
+  tempVoice: companionTempVoiceSchema.default({
+    enabled: false,
+    lobbyChannelId: null,
+    categoryId: null,
+    nameTemplate: "🔊 {username}'s VC",
+    defaultUserLimit: 0,
+  }),
 });
 
 export const companionHeartbeatSchema = z.object({

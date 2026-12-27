@@ -84,14 +84,27 @@ companionRoutes.use("*", async (c, next) => {
   await next();
 });
 
+function etagMatches(ifNoneMatch: string | undefined, expectedHash: string): boolean {
+  if (!ifNoneMatch) return false;
+  return ifNoneMatch
+    .split(",")
+    .map((part) => part.trim())
+    .some((tag) => {
+      if (tag === "*") return true;
+      const normalized = tag.replace(/^W\//i, "").replace(/^"|"$/g, "");
+      return normalized === expectedHash;
+    });
+}
+
 companionRoutes.get("/sync", async (c) => {
   const [presence, guilds] = await Promise.all([
     getCompanionPresence(c.env.DB),
     listAllCompanionGuildConfigs(c.env.DB),
   ]);
   const json = JSON.stringify({ presence, guilds });
-  const etag = `"${await sha256Hex(json)}"`;
-  if (c.req.header("if-none-match") === etag) {
+  const hash = await sha256Hex(json);
+  const etag = `W/"${hash}"`;
+  if (etagMatches(c.req.header("if-none-match"), hash)) {
     return new Response(null, {
       status: 304,
       headers: { ETag: etag, "Cache-Control": "no-store" },

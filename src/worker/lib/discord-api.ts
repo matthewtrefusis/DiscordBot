@@ -158,6 +158,7 @@ export interface DiscordChannelRaw {
   type: number;
   parent_id?: string | null;
   position?: number;
+  user_limit?: number;
   guild_id?: string;
   permission_overwrites?: Array<{
     id: string;
@@ -209,6 +210,16 @@ export async function getBotGuilds(botToken: string): Promise<DiscordGuildRaw[]>
   });
 }
 
+export async function getGuild(
+  botToken: string,
+  guildId: string,
+): Promise<{ id: string; name: string; approximate_member_count?: number }> {
+  return discordRequest<{ id: string; name: string; approximate_member_count?: number }>({
+    path: `/guilds/${encodeURIComponent(guildId)}?with_counts=true`,
+    botToken,
+  });
+}
+
 export async function getGuildChannels(
   botToken: string,
   guildId: string,
@@ -249,6 +260,17 @@ export async function fetchGuildMeta(
     }))
     .sort((a, b) => a.position - b.position);
 
+  const voiceChannels: DiscordChannelSummary[] = rawChannels
+    .filter((ch) => ch.type === 2)
+    .map((ch) => ({
+      id: ch.id,
+      name: ch.name ?? "voice",
+      type: ch.type,
+      parentId: ch.parent_id ?? null,
+      position: ch.position ?? 0,
+    }))
+    .sort((a, b) => a.position - b.position);
+
   const categories: DiscordChannelSummary[] = rawChannels
     .filter((ch) => ch.type === 4)
     .map((ch) => ({
@@ -271,7 +293,7 @@ export async function fetchGuildMeta(
     }))
     .sort((a, b) => b.position - a.position);
 
-  return { channels, categories, roles };
+  return { channels, voiceChannels, categories, roles };
 }
 
 export async function getGuildMember(
@@ -410,6 +432,36 @@ export async function deleteChannel(
     method: "DELETE",
     path: `/channels/${encodeURIComponent(channelId)}`,
     botToken,
+    reason,
+  });
+}
+
+export async function editChannel(
+  botToken: string,
+  channelId: string,
+  payload: Record<string, unknown>,
+  reason?: string,
+): Promise<DiscordChannelRaw> {
+  return discordRequest<DiscordChannelRaw>({
+    method: "PATCH",
+    path: `/channels/${encodeURIComponent(channelId)}`,
+    botToken,
+    body: payload,
+    reason,
+  });
+}
+
+export async function disconnectVoiceMember(
+  botToken: string,
+  guildId: string,
+  userId: string,
+  reason?: string,
+): Promise<void> {
+  await discordRequest({
+    method: "PATCH",
+    path: `/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(userId)}`,
+    botToken,
+    body: { channel_id: null },
     reason,
   });
 }

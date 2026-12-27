@@ -10,6 +10,8 @@ export const DISCORD_PERMISSIONS = {
   EMBED_LINKS: 1n << 14n,
   ATTACH_FILES: 1n << 15n,
   READ_MESSAGE_HISTORY: 1n << 16n,
+  CONNECT: 1n << 20n,
+  MOVE_MEMBERS: 1n << 24n,
   MANAGE_ROLES: 1n << 28n,
   MODERATE_MEMBERS: 1n << 40n,
 } as const;
@@ -24,6 +26,8 @@ export const BOT_INVITE_PERMISSIONS = (
   DISCORD_PERMISSIONS.EMBED_LINKS |
   DISCORD_PERMISSIONS.ATTACH_FILES |
   DISCORD_PERMISSIONS.READ_MESSAGE_HISTORY |
+  DISCORD_PERMISSIONS.CONNECT |
+  DISCORD_PERMISSIONS.MOVE_MEMBERS |
   DISCORD_PERMISSIONS.MANAGE_ROLES |
   DISCORD_PERMISSIONS.MODERATE_MEMBERS
 ).toString();
@@ -173,6 +177,13 @@ export const DEFAULT_COMPANION_GUILD_CONFIG = {
     exemptChannelIds: [] as string[],
     logViolations: true,
   },
+  tempVoice: {
+    enabled: false,
+    lobbyChannelId: null as string | null,
+    categoryId: null as string | null,
+    nameTemplate: "🔊 {username}'s VC",
+    defaultUserLimit: 0,
+  },
 };
 
 const VALID_PRESENCE_STATUSES = new Set(["online", "idle", "dnd"]);
@@ -249,8 +260,10 @@ export function normalizeCompanionGuildConfig(raw: unknown) {
   const obj = isPlainObject(raw) ? raw : {};
   const w = isPlainObject(obj.welcome) ? obj.welcome : {};
   const a = isPlainObject(obj.automod) ? obj.automod : {};
+  const tv = isPlainObject(obj.tempVoice) ? obj.tempVoice : {};
   const dw = DEFAULT_COMPANION_GUILD_CONFIG.welcome;
   const da = DEFAULT_COMPANION_GUILD_CONFIG.automod;
+  const dtv = DEFAULT_COMPANION_GUILD_CONFIG.tempVoice;
 
   const welcomeChannelId =
     typeof w.channelId === "string" && /^\d{17,20}$/.test(w.channelId)
@@ -259,6 +272,14 @@ export function normalizeCompanionGuildConfig(raw: unknown) {
   const goodbyeChannelId =
     typeof w.goodbyeChannelId === "string" && /^\d{17,20}$/.test(w.goodbyeChannelId)
       ? w.goodbyeChannelId
+      : null;
+  const lobbyChannelId =
+    typeof tv.lobbyChannelId === "string" && /^\d{17,20}$/.test(tv.lobbyChannelId)
+      ? tv.lobbyChannelId
+      : null;
+  const categoryId =
+    typeof tv.categoryId === "string" && /^\d{17,20}$/.test(tv.categoryId)
+      ? tv.categoryId
       : null;
 
   return {
@@ -293,6 +314,16 @@ export function normalizeCompanionGuildConfig(raw: unknown) {
       exemptRoleIds: asSnowflakeList(a.exemptRoleIds, 10),
       exemptChannelIds: asSnowflakeList(a.exemptChannelIds, 10),
       logViolations: typeof a.logViolations === "boolean" ? a.logViolations : da.logViolations,
+    },
+    tempVoice: {
+      enabled: typeof tv.enabled === "boolean" ? tv.enabled : dtv.enabled,
+      lobbyChannelId,
+      categoryId,
+      nameTemplate:
+        typeof tv.nameTemplate === "string" && tv.nameTemplate.trim().length > 0
+          ? tv.nameTemplate.trim().slice(0, 80)
+          : dtv.nameTemplate,
+      defaultUserLimit: clampInt(tv.defaultUserLimit, 0, 99, dtv.defaultUserLimit),
     },
   };
 }

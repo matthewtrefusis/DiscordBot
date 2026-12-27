@@ -2,6 +2,7 @@ import type {
   AuthMeResponse,
   CompanionGuildStatusResponse,
   CompanionPresenceConfig,
+  CompanionWelcomeConfig,
   CustomCommand,
   DiscordGuildMeta,
   EmbedDraft,
@@ -104,6 +105,14 @@ export const api = {
       {
         method: "PATCH",
         body: JSON.stringify(presence),
+      },
+    ),
+  testCompanionWelcome: (guildId: string, welcome?: CompanionWelcomeConfig) =>
+    request<{ ok: boolean; channelId: string }>(
+      `/api/guilds/${guildId}/companion/test-welcome`,
+      {
+        method: "POST",
+        body: JSON.stringify(welcome ? { welcome } : {}),
       },
     ),
   exportBackup: (guildId: string) =>

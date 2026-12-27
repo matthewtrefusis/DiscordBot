@@ -19,6 +19,7 @@ import { GatewayPage } from "./pages/GatewayPage";
 
 const EMPTY_META: DiscordGuildMeta = {
   channels: [],
+  voiceChannels: [],
   categories: [],
   roles: [],
 };

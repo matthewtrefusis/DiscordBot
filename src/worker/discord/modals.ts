@@ -1,4 +1,10 @@
-import { sendInteractionFollowup } from "../lib/discord-api";
+import { DISCORD_PERMISSIONS } from "../../shared/discord-constants";
+import {
+  editChannel,
+  getChannel,
+  hasGuildPermission,
+  sendInteractionFollowup,
+} from "../lib/discord-api";
 import { errorMessage } from "../lib/logger";
 import { openTicketChannel } from "../services/ticket-service";
 import { submitReportRecord } from "./commands/report";
@@ -84,6 +90,57 @@ export async function handleModalSubmit(
       targetUserId: targetUserId !== "0" ? targetUserId : null,
       messageLink,
     });
+  }
+
+  const tvcModalMatch = /^tvc:modal:(rename|limit):(\d{17,20})$/.exec(customId);
+  if (tvcModalMatch) {
+    const [, action, ownerId] = tvcModalMatch;
+    const isAllowed =
+      ctx.userId === ownerId ||
+      hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.MANAGE_CHANNELS) ||
+      hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.MANAGE_GUILD);
+    if (!isAllowed) {
+      return ephemeralMessage("Only the voice room owner or a moderator can update this channel.");
+    }
+    if (!ctx.channelId || !ctx.env.DISCORD_BOT_TOKEN) {
+      return ephemeralMessage("Voice channel controls are unavailable right now.");
+    }
+    try {
+      const ch = await getChannel(ctx.env.DISCORD_BOT_TOKEN, ctx.channelId);
+      if (ch.type !== 2) {
+        return ephemeralMessage("This control can only be used inside a voice channel.");
+      }
+      if (action === "rename") {
+        const name = getModalFieldValue(ctx.interaction, "name").slice(0, 80);
+        if (!name) return ephemeralMessage("Enter a valid voice channel name.");
+        await editChannel(
+          ctx.env.DISCORD_BOT_TOKEN,
+          ctx.channelId,
+          { name },
+          `Renamed by ${ctx.userTag}`,
+        );
+        return ephemeralMessage(`Renamed your voice channel to **${name}**.`);
+      }
+
+      const rawLimit = getModalFieldValue(ctx.interaction, "limit");
+      const limit = Number(rawLimit);
+      if (!/^\d{1,2}$/.test(rawLimit) || !Number.isInteger(limit) || limit < 0 || limit > 99) {
+        return ephemeralMessage("Enter a whole number between **0** (unlimited) and **99**.");
+      }
+      await editChannel(
+        ctx.env.DISCORD_BOT_TOKEN,
+        ctx.channelId,
+        { user_limit: limit },
+        `User limit updated by ${ctx.userTag}`,
+      );
+      return ephemeralMessage(
+        limit === 0
+          ? "Removed the user limit (**unlimited**)."
+          : `Set the voice user limit to **${limit}**.`,
+      );
+    } catch (error) {
+      return ephemeralMessage(`Could not update voice channel: ${errorMessage(error)}`);
+    }
   }
 
   return ephemeralMessage("This form submission is not supported.");

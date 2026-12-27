@@ -24,12 +24,12 @@ export const BUILT_IN_COMMANDS: ApplicationCommandDefinition[] = [
   {
     type: 1,
     name: "ping",
-    description: "Check bot responsiveness and Cloudflare Worker status.",
+    description: "Check bot response time and server status.",
   },
   {
     type: 1,
     name: "help",
-    description: "View enabled commands and open the Web Dashboard.",
+    description: "View available commands in this server.",
   },
   {
     type: 1,
@@ -98,7 +98,7 @@ export const BUILT_IN_COMMANDS: ApplicationCommandDefinition[] = [
       {
         type: 1,
         name: "close",
-        description: "Close this ticket and upload a transcript to Discord.",
+        description: "Close this ticket and save a transcript.",
       },
       {
         type: 1,
@@ -255,7 +255,7 @@ export const BUILT_IN_COMMANDS: ApplicationCommandDefinition[] = [
   {
     type: 1,
     name: "poll",
-    description: "Create a native Discord poll (zero Cloudflare storage).",
+    description: "Create a poll in this channel.",
     options: [
       {
         type: 3,

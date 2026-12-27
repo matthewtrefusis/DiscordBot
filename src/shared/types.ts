@@ -216,6 +216,7 @@ export interface DiscordRoleSummary {
 
 export interface DiscordGuildMeta {
   channels: DiscordChannelSummary[];
+  voiceChannels: DiscordChannelSummary[];
   categories: DiscordChannelSummary[];
   roles: DiscordRoleSummary[];
 }
@@ -378,9 +379,18 @@ export interface CompanionAutoModConfig {
   logViolations: boolean;
 }
 
+export interface CompanionTempVoiceConfig {
+  enabled: boolean;
+  lobbyChannelId: string | null;
+  categoryId: string | null;
+  nameTemplate: string;
+  defaultUserLimit: number;
+}
+
 export interface CompanionGuildConfig {
   welcome: CompanionWelcomeConfig;
   automod: CompanionAutoModConfig;
+  tempVoice: CompanionTempVoiceConfig;
 }
 
 export interface CompanionHeartbeat {

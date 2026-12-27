@@ -39,9 +39,18 @@ export interface CompanionAutoModConfig {
   logViolations: boolean;
 }
 
+export interface CompanionTempVoiceConfig {
+  enabled: boolean;
+  lobbyChannelId: string | null;
+  categoryId: string | null;
+  nameTemplate: string;
+  defaultUserLimit: number;
+}
+
 export interface CompanionGuildConfig {
   welcome: CompanionWelcomeConfig;
   automod: CompanionAutoModConfig;
+  tempVoice: CompanionTempVoiceConfig;
 }
 
 export interface CompanionGuildSyncEntry {
@@ -94,6 +103,13 @@ export const DEFAULT_GUILD_CONFIG: CompanionGuildConfig = {
     exemptRoleIds: [],
     exemptChannelIds: [],
     logViolations: true,
+  },
+  tempVoice: {
+    enabled: false,
+    lobbyChannelId: null,
+    categoryId: null,
+    nameTemplate: "🔊 {username}'s VC",
+    defaultUserLimit: 0,
   },
 };
 

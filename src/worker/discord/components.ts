@@ -6,12 +6,16 @@ import { getRolePanel } from "../db/role-panels";
 import { getTicketById } from "../db/tickets";
 import {
   addMemberRole,
+  disconnectVoiceMember,
+  getChannel,
   hasGuildPermission,
+  putChannelPermission,
   removeMemberRole,
   sendInteractionFollowup,
 } from "../lib/discord-api";
 import {
   formatReportEmbed,
+  formatTempVoiceControlsMessage,
   formatTicketControlsMessage,
 } from "../lib/discord-format";
 import { errorMessage } from "../lib/logger";
@@ -191,7 +195,7 @@ export async function handleComponentInteraction(
         try {
           await closeTicketChannel(ctx.env, ticket, ctx.userTag, msgId);
           await sendInteractionFollowup(appId, token, {
-            content: "Ticket closed. Transcript uploaded directly to Discord as a Markdown file.",
+            content: "Ticket closed and transcript saved.",
             flags: 64,
             allowed_mentions: { parse: [] },
           });
@@ -273,6 +277,193 @@ export async function handleComponentInteraction(
       return ephemeralMessage(
         `Could not update your role. Ensure the bot has **Manage Roles** above <@&${roleId}>. (${errorMessage(error)})`,
       );
+    }
+  }
+
+  // Stateless Temporary Voice Channel controls
+  const tvcMatch = /^tvc:(lock|rename|limit|kick):(\d{17,20})$/.exec(customId);
+  if (tvcMatch) {
+    const [, action, ownerId] = tvcMatch;
+    const isAllowed =
+      ctx.userId === ownerId ||
+      hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.MANAGE_CHANNELS) ||
+      hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.MANAGE_GUILD);
+    if (!isAllowed) {
+      return ephemeralMessage("Only the voice room owner or a moderator can use these controls.");
+    }
+    if (!ctx.channelId || !ctx.env.DISCORD_BOT_TOKEN) {
+      return ephemeralMessage("Voice channel controls are unavailable right now.");
+    }
+
+    if (action === "rename") {
+      return Response.json({
+        type: 9,
+        data: {
+          custom_id: `tvc:modal:rename:${ownerId}`,
+          title: "Rename Voice Channel",
+          components: [
+            {
+              type: 1,
+              components: [
+                {
+                  type: 4,
+                  custom_id: "name",
+                  style: 1,
+                  label: "New Channel Name",
+                  min_length: 1,
+                  max_length: 80,
+                  required: true,
+                  placeholder: "e.g. Chill Stream Chat",
+                },
+              ],
+            },
+          ],
+        },
+      });
+    }
+
+    if (action === "limit") {
+      return Response.json({
+        type: 9,
+        data: {
+          custom_id: `tvc:modal:limit:${ownerId}`,
+          title: "Set Voice User Limit",
+          components: [
+            {
+              type: 1,
+              components: [
+                {
+                  type: 4,
+                  custom_id: "limit",
+                  style: 1,
+                  label: "User Limit (0 = unlimited, 1-99)",
+                  min_length: 1,
+                  max_length: 2,
+                  required: true,
+                  placeholder: "0 for unlimited, or 1-99",
+                },
+              ],
+            },
+          ],
+        },
+      });
+    }
+
+    if (action === "kick") {
+      return Response.json({
+        type: 4,
+        data: {
+          flags: 64,
+          content: "Select a member to remove from this voice channel:",
+          components: [
+            {
+              type: 1,
+              components: [
+                {
+                  type: 5,
+                  custom_id: `tvc:kickselect:${ownerId}`,
+                  placeholder: "Choose a member to kick from this VC",
+                  min_values: 1,
+                  max_values: 1,
+                },
+              ],
+            },
+          ],
+          allowed_mentions: { parse: [] },
+        },
+      });
+    }
+
+    // Lock / Unlock toggle
+    try {
+      const channel = await getChannel(ctx.env.DISCORD_BOT_TOKEN, ctx.channelId);
+      if (channel.type !== 2) {
+        return ephemeralMessage("This control can only be used inside a voice channel.");
+      }
+      const overwrites = channel.permission_overwrites ?? [];
+      const everyoneOw = overwrites.find((ow) => ow.id === ctx.guildId && ow.type === 0);
+      const everyoneAllow = everyoneOw ? BigInt(everyoneOw.allow) : 0n;
+      const everyoneDeny = everyoneOw ? BigInt(everyoneOw.deny) : 0n;
+      const currentlyLocked = (everyoneDeny & DISCORD_PERMISSIONS.CONNECT) !== 0n;
+      const nextLocked = !currentlyLocked;
+
+      await putChannelPermission(ctx.env.DISCORD_BOT_TOKEN, ctx.channelId, ctx.guildId, {
+        type: 0,
+        allow: nextLocked
+          ? (everyoneAllow & ~DISCORD_PERMISSIONS.CONNECT).toString()
+          : (everyoneAllow | DISCORD_PERMISSIONS.CONNECT).toString(),
+        deny: nextLocked
+          ? (everyoneDeny | DISCORD_PERMISSIONS.CONNECT).toString()
+          : (everyoneDeny & ~DISCORD_PERMISSIONS.CONNECT).toString(),
+      });
+
+      if (nextLocked) {
+        const ownerOw = overwrites.find((ow) => ow.id === ownerId && ow.type === 1);
+        const ownerAllow = ownerOw ? BigInt(ownerOw.allow) : 0n;
+        const ownerDeny = ownerOw ? BigInt(ownerOw.deny) : 0n;
+        await putChannelPermission(ctx.env.DISCORD_BOT_TOKEN, ctx.channelId, ownerId, {
+          type: 1,
+          allow: (
+            ownerAllow |
+            DISCORD_PERMISSIONS.VIEW_CHANNEL |
+            DISCORD_PERMISSIONS.CONNECT
+          ).toString(),
+          deny: (ownerDeny & ~DISCORD_PERMISSIONS.CONNECT).toString(),
+        });
+      }
+
+      return updateMessageReply(
+        formatTempVoiceControlsMessage(
+          ownerId,
+          nextLocked,
+          channel.user_limit ?? 0,
+        ) as unknown as Record<string, unknown>,
+      );
+    } catch (error) {
+      return ephemeralMessage(`Could not update lock state: ${errorMessage(error)}`);
+    }
+  }
+
+  const kickSelectMatch = /^tvc:kickselect:(\d{17,20})$/.exec(customId);
+  if (kickSelectMatch) {
+    const [, ownerId] = kickSelectMatch;
+    const isAllowed =
+      ctx.userId === ownerId ||
+      hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.MANAGE_CHANNELS) ||
+      hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.MANAGE_GUILD);
+    if (!isAllowed) {
+      return ephemeralMessage("Only the voice room owner or a moderator can kick members here.");
+    }
+    if (!ctx.channelId || !ctx.env.DISCORD_BOT_TOKEN) {
+      return ephemeralMessage("Voice channel controls are unavailable right now.");
+    }
+    const values = data && Array.isArray(data.values) ? data.values : [];
+    const targetId = typeof values[0] === "string" ? values[0] : "";
+    if (!/^\d{17,20}$/.test(targetId)) {
+      return ephemeralMessage("Select a valid member.");
+    }
+    if (targetId === ownerId || targetId === ctx.userId) {
+      return ephemeralMessage("You cannot kick the voice room owner or yourself.");
+    }
+    try {
+      const channel = await getChannel(ctx.env.DISCORD_BOT_TOKEN, ctx.channelId);
+      if (channel.type !== 2) {
+        return ephemeralMessage("This control can only be used inside a voice channel.");
+      }
+      await putChannelPermission(ctx.env.DISCORD_BOT_TOKEN, ctx.channelId, targetId, {
+        type: 1,
+        allow: "0",
+        deny: DISCORD_PERMISSIONS.CONNECT.toString(),
+      });
+      await disconnectVoiceMember(
+        ctx.env.DISCORD_BOT_TOKEN,
+        ctx.guildId,
+        targetId,
+        `Kicked from temp VC by ${ctx.userTag}`,
+      ).catch(() => {});
+      return ephemeralMessage(`Removed <@${targetId}> from your voice channel.`);
+    } catch (error) {
+      return ephemeralMessage(`Could not remove member: ${errorMessage(error)}`);
     }
   }
 

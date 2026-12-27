@@ -7,6 +7,7 @@ export function ChannelSelect({
   placeholder = "Select a channel…",
   allowEmpty = true,
   isCategory = false,
+  isVoice = false,
   onChange,
 }: {
   id?: string;
@@ -15,6 +16,7 @@ export function ChannelSelect({
   placeholder?: string;
   allowEmpty?: boolean;
   isCategory?: boolean;
+  isVoice?: boolean;
   onChange: (next: string | null) => void;
 }) {
   return (
@@ -27,7 +29,7 @@ export function ChannelSelect({
       {allowEmpty ? <option value="">{placeholder}</option> : null}
       {channels.map((ch) => (
         <option key={ch.id} value={ch.id}>
-          {isCategory ? `📁 ${ch.name}` : `# ${ch.name}`}
+          {isCategory ? `📁 ${ch.name}` : isVoice ? `🔊 ${ch.name}` : `# ${ch.name}`}
         </option>
       ))}
     </select>

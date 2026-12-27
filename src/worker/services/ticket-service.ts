@@ -274,7 +274,7 @@ export async function closeTicketChannel(
       embeds: [
         {
           title: `Ticket Closed · ${ticket.subject}`,
-          description: `Transcript uploaded directly to Discord (${messages.length} messages).`,
+          description: `Transcript attached (${messages.length} messages).`,
           color: 0x64748b,
           fields: [
             { name: "Opened by", value: `<@${ticket.openerId}>`, inline: true },

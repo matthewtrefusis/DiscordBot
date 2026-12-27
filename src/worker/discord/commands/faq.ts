@@ -40,7 +40,7 @@ export async function handleFaqCommand(ctx: InteractionContext): Promise<Respons
   if (!query) {
     const items = await searchFaqs(ctx.env.DB, ctx.guildId, "", 10);
     if (items.length === 0) {
-      return ephemeralMessage("No FAQs added yet. Create FAQs in the Web Dashboard.");
+      return ephemeralMessage("No FAQs have been added for this server yet.");
     }
     return embedMessage(
       {

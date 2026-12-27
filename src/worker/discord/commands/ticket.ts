@@ -96,7 +96,7 @@ export async function handleTicketCommand(ctx: InteractionContext): Promise<Resp
         try {
           await closeTicketChannel(ctx.env, ticket, ctx.userTag);
           await sendInteractionFollowup(appId, token, {
-            content: "Ticket closed. A Markdown transcript was uploaded directly to Discord.",
+            content: "Ticket closed and transcript saved.",
             flags: 64,
             allowed_mentions: { parse: [] },
           });

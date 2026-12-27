@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { GuildBackupPayload, ManageableGuild } from "../../../shared/types";
 import {
   companionPresenceSchema,
+  companionWelcomeSchema,
   guildBackupImportSchema,
   guildConfigUpdateSchema,
 } from "../../../shared/validation";
@@ -24,7 +25,12 @@ import {
   upsertGuildConfig,
 } from "../../db/guilds";
 import { createRolePanel, listRolePanels } from "../../db/role-panels";
-import { fetchGuildMeta, getBotGuilds } from "../../lib/discord-api";
+import {
+  fetchGuildMeta,
+  getBotGuilds,
+  getGuild,
+  sendChannelMessage,
+} from "../../lib/discord-api";
 import { errorMessage, logError } from "../../lib/logger";
 import { runGuildHealthCheck } from "../../services/health-check";
 import {
@@ -185,6 +191,75 @@ guildsRoutes.patch("/:guildId/companion/presence", requireGuildAdmin, async (c) 
   }
   await setCompanionPresence(c.env.DB, parsed.data);
   return c.json({ presence: parsed.data });
+});
+
+guildsRoutes.post("/:guildId/companion/test-welcome", requireGuildAdmin, async (c) => {
+  if (!c.env.DISCORD_BOT_TOKEN) {
+    return c.json({ error: "DISCORD_BOT_TOKEN is not configured." }, 503);
+  }
+  const guildId = c.req.param("guildId")!;
+  const session = c.get("session");
+  const raw = (await c.req.json().catch(() => null)) as { welcome?: unknown } | null;
+
+  let welcome;
+  if (raw && raw.welcome !== undefined) {
+    const parsed = companionWelcomeSchema.safeParse(raw.welcome);
+    if (!parsed.success) {
+      return c.json({ error: formatZodError(parsed.error.issues) }, 400);
+    }
+    welcome = parsed.data;
+  } else {
+    welcome = (await getGuildConfig(c.env.DB, guildId)).companion.welcome;
+  }
+
+  if (!welcome.channelId) {
+    return c.json({ error: "Select a welcome channel first." }, 400);
+  }
+
+  const guildInfo = await getGuild(c.env.DISCORD_BOT_TOKEN, guildId).catch(() => ({
+    id: guildId,
+    name: "this server",
+    approximate_member_count: 1,
+  }));
+
+  const username = session.u.globalName ?? session.u.username;
+  const memberCount = guildInfo.approximate_member_count ?? 1;
+  const rendered = welcome.message
+    .replaceAll("{user}", `<@${session.u.id}>`)
+    .replaceAll("{username}", username)
+    .replaceAll("{server}", guildInfo.name)
+    .replaceAll("{memberCount}", String(memberCount));
+
+  const avatarUrl = session.u.avatar
+    ? `https://cdn.discordapp.com/avatars/${session.u.id}/${session.u.avatar}.png?size=256`
+    : undefined;
+
+  const payload = welcome.useEmbed
+    ? {
+        content: `[Test Preview] <@${session.u.id}>`,
+        embeds: [
+          {
+            title: `Welcome to ${guildInfo.name}!`,
+            description: rendered,
+            color: welcome.embedColor,
+            ...(avatarUrl ? { thumbnail: { url: avatarUrl } } : {}),
+            footer: { text: `Member #${memberCount} · Test Welcome` },
+            timestamp: new Date().toISOString(),
+          },
+        ],
+        allowed_mentions: { parse: [] },
+      }
+    : {
+        content: `[Test Preview] ${rendered}`,
+        allowed_mentions: { parse: [] },
+      };
+
+  try {
+    await sendChannelMessage(c.env.DISCORD_BOT_TOKEN, welcome.channelId, payload);
+    return c.json({ ok: true, channelId: welcome.channelId });
+  } catch (error) {
+    return c.json({ error: errorMessage(error) }, 502);
+  }
 });
 
 guildsRoutes.get("/:guildId/export", requireGuildAdmin, async (c) => {

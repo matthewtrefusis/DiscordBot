@@ -349,3 +349,59 @@ export function formatRolePanelMessage(panel: RolePanel): DiscordMessagePayload 
     allowed_mentions: { parse: [] },
   };
 }
+
+export function formatTempVoiceControlsMessage(
+  ownerId: string,
+  locked: boolean,
+  userLimit: number,
+): DiscordMessagePayload {
+  const statusText = locked ? "Locked" : "Open";
+  const limitText = userLimit > 0 ? String(userLimit) : "Unlimited";
+
+  return {
+    embeds: [
+      {
+        title: "Voice Channel Controls",
+        description: `Room owner: <@${ownerId}> · Status: **${statusText}** · Limit: **${limitText}**`,
+        color: locked ? 0xf59e0b : 0x6366f1,
+        footer: { text: "Controls are restricted to the room owner and moderators." },
+      },
+    ],
+    components: [
+      {
+        type: 1,
+        components: [
+          {
+            type: 2,
+            style: locked ? DISCORD_BUTTON_STYLES.SUCCESS : DISCORD_BUTTON_STYLES.SECONDARY,
+            label: locked ? "Unlock" : "Lock",
+            emoji: { name: locked ? "🔓" : "🔒" },
+            custom_id: `tvc:lock:${ownerId}`,
+          },
+          {
+            type: 2,
+            style: DISCORD_BUTTON_STYLES.PRIMARY,
+            label: "Rename",
+            emoji: { name: "✏️" },
+            custom_id: `tvc:rename:${ownerId}`,
+          },
+          {
+            type: 2,
+            style: DISCORD_BUTTON_STYLES.SECONDARY,
+            label: "User Limit",
+            emoji: { name: "👥" },
+            custom_id: `tvc:limit:${ownerId}`,
+          },
+          {
+            type: 2,
+            style: DISCORD_BUTTON_STYLES.DANGER,
+            label: "Kick Member",
+            emoji: { name: "👢" },
+            custom_id: `tvc:kick:${ownerId}`,
+          },
+        ],
+      },
+    ],
+    allowed_mentions: { parse: [] },
+  };
+}
