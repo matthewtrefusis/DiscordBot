@@ -1,0 +1,10 @@
+# Existing Worker secrets (preserved)
+DISCORD_PUBLIC_KEY=your-discord-application-public-key
+DISCORD_BOT_TOKEN=your-discord-bot-token
+YOUTUBE_API_KEY=your-youtube-data-api-v3-key
+TWITCH_CLIENT_ID=your-twitch-client-id
+TWITCH_CLIENT_SECRET=your-twitch-client-secret
+
+# New secrets for Discord OAuth2 Web Dashboard login
+DISCORD_CLIENT_ID=your-discord-application-client-id
+DISCORD_CLIENT_SECRET=your-discord-oauth2-client-secret

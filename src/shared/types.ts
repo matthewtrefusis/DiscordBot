@@ -1,0 +1,282 @@
+export interface ModuleToggles {
+  streams: boolean;
+  tickets: boolean;
+  reports: boolean;
+  moderation: boolean;
+  embeds: boolean;
+  rolePanels: boolean;
+  faqs: boolean;
+  customCommands: boolean;
+}
+
+export type ModuleKey = keyof ModuleToggles;
+
+export interface GuildConfig {
+  guildId: string;
+  modLogChannelId: string | null;
+  reportsChannelId: string | null;
+  ticketCategoryId: string | null;
+  ticketStaffRoleId: string | null;
+  ticketLogChannelId: string | null;
+  streamDefaultChannelId: string | null;
+  streamDefaultRoleId: string | null;
+  streamDefaultTemplate: string | null;
+  modules: ModuleToggles;
+  updatedAt: number;
+}
+
+export type StreamPlatform = "youtube" | "twitch";
+
+export interface StreamSource {
+  id: string;
+  guildId: string;
+  platform: StreamPlatform;
+  externalId: string;
+  handle: string;
+  displayName: string;
+  channelUrl: string;
+  uploadsPlaylistId: string | null;
+  targetChannelId: string | null;
+  mentionRoleId: string | null;
+  customTemplate: string | null;
+  notifyLive: boolean;
+  notifyVideos: boolean;
+  paused: boolean;
+  lastLiveId: string | null;
+  lastVideoId: string | null;
+  lastCheckedAt: number | null;
+  createdAt: number;
+}
+
+export type TicketStatus = "open" | "claimed" | "closed";
+
+export interface Ticket {
+  id: string;
+  guildId: string;
+  channelId: string;
+  openerId: string;
+  openerTag: string;
+  claimedById: string | null;
+  claimedByTag: string | null;
+  subject: string;
+  status: TicketStatus;
+  createdAt: number;
+  closedAt: number | null;
+}
+
+export type ReportStatus = "open" | "reviewing" | "resolved" | "dismissed";
+
+export interface Report {
+  id: string;
+  guildId: string;
+  reporterId: string;
+  reporterTag: string;
+  targetUserId: string | null;
+  targetUserTag: string | null;
+  messageLink: string | null;
+  reason: string;
+  status: ReportStatus;
+  moderatorId: string | null;
+  moderatorNote: string | null;
+  alertChannelId: string | null;
+  alertMessageId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type ModerationAction =
+  | "warn"
+  | "timeout"
+  | "untimeout"
+  | "kick"
+  | "ban"
+  | "unban"
+  | "purge";
+
+export interface ModerationCase {
+  id: string;
+  caseNumber: number;
+  guildId: string;
+  action: ModerationAction;
+  targetId: string;
+  targetTag: string | null;
+  moderatorId: string;
+  moderatorTag: string | null;
+  reason: string;
+  durationMinutes: number | null;
+  createdAt: number;
+}
+
+export interface EmbedField {
+  name: string;
+  value: string;
+  inline?: boolean;
+}
+
+export interface EmbedDraft {
+  authorName?: string;
+  authorIconUrl?: string;
+  title?: string;
+  url?: string;
+  description?: string;
+  color?: number;
+  fields?: EmbedField[];
+  thumbnailUrl?: string;
+  imageUrl?: string;
+  footerText?: string;
+  timestamp?: boolean;
+  buttonLabel?: string;
+  buttonUrl?: string;
+}
+
+export type AnnouncementStatus = "pending" | "failed";
+
+export interface ScheduledAnnouncement {
+  id: string;
+  guildId: string;
+  channelId: string;
+  title: string;
+  content: string;
+  embed: EmbedDraft;
+  scheduledFor: number;
+  status: AnnouncementStatus;
+  errorMessage: string | null;
+  createdBy: string;
+  createdAt: number;
+}
+
+export type RoleButtonStyle = 1 | 2 | 3 | 4;
+
+export interface RolePanelItem {
+  roleId: string;
+  label: string;
+  emoji?: string;
+  style: RoleButtonStyle;
+}
+
+export interface RolePanel {
+  id: string;
+  guildId: string;
+  channelId: string;
+  messageId: string | null;
+  title: string;
+  description: string;
+  color: number;
+  roles: RolePanelItem[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface FaqItem {
+  id: string;
+  guildId: string;
+  slug: string;
+  question: string;
+  answer: string;
+  category: string;
+  updatedAt: number;
+}
+
+export interface CustomCommand {
+  id: string;
+  guildId: string;
+  name: string;
+  description: string;
+  responseType: "text" | "embed";
+  responseContent: string;
+  embed: EmbedDraft | null;
+  ephemeral: boolean;
+  discordCommandId: string | null;
+  updatedAt: number;
+}
+
+export interface DiscordChannelSummary {
+  id: string;
+  name: string;
+  type: number;
+  parentId: string | null;
+  position: number;
+}
+
+export interface DiscordRoleSummary {
+  id: string;
+  name: string;
+  color: number;
+  position: number;
+  managed: boolean;
+}
+
+export interface DiscordGuildMeta {
+  channels: DiscordChannelSummary[];
+  categories: DiscordChannelSummary[];
+  roles: DiscordRoleSummary[];
+}
+
+export interface AuthSessionUser {
+  id: string;
+  username: string;
+  globalName: string | null;
+  avatar: string | null;
+}
+
+export interface AuthMeResponse {
+  authenticated: boolean;
+  user: AuthSessionUser | null;
+  oauthConfigured: boolean;
+  botClientId: string | null;
+}
+
+export interface ManageableGuild {
+  id: string;
+  name: string;
+  icon: string | null;
+  owner: boolean;
+  permissions: string;
+  botInstalled: boolean;
+  inviteUrl: string | null;
+}
+
+export interface GuildOverviewStats {
+  streamSources: number;
+  openTickets: number;
+  pendingReports: number;
+  scheduledPosts: number;
+  moderationCases: number;
+  faqs: number;
+  customCommands: number;
+  rolePanels: number;
+}
+
+export interface StorageFootprint {
+  totalRows: number;
+  breakdown: Record<string, number>;
+  kvBindings: 0;
+  retentionDays: {
+    tickets: number;
+    reports: number;
+    modCases: number;
+    failedAnnouncements: number;
+  };
+}
+
+export interface ActivityEvent {
+  id: string;
+  kind: "ticket" | "report" | "moderation";
+  title: string;
+  subtitle: string;
+  timestamp: number;
+}
+
+export interface GuildOverviewResponse {
+  config: GuildConfig;
+  stats: GuildOverviewStats;
+  storageFootprint: StorageFootprint;
+  recentActivity: ActivityEvent[];
+}
+
+export interface PruneResult {
+  tickets: number;
+  reports: number;
+  modCases: number;
+  announcements: number;
+}
