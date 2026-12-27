@@ -78,6 +78,7 @@ export function TicketsReportsPage({
   // Tickets
   const [ticketFilter, setTicketFilter] = useState<"" | TicketStatus>("");
   const [tickets, setTickets] = useState<TicketRecord[]>([]);
+  const [deletingTicketId, setDeletingTicketId] = useState<string | null>(null);
 
   // Reports
   const [reportFilter, setReportFilter] = useState<"" | ReportStatus>("");
@@ -181,6 +182,20 @@ export function TicketsReportsPage({
       notify("success", "Ticket closed — Markdown transcript uploaded to Discord!");
     } catch (error) {
       notify("error", error instanceof Error ? error.message : "Failed to close ticket.");
+    }
+  };
+
+  const handleDeleteTicket = async (t: TicketRecord) => {
+    setDeletingTicketId(t.id);
+    try {
+      await api.deleteTicket(guildId, t.id);
+      setTickets((prev) => prev.filter((x) => x.id !== t.id));
+      await onChanged();
+      notify("success", "Closed ticket channel and record deleted.");
+    } catch (error) {
+      notify("error", error instanceof Error ? error.message : "Failed to delete ticket.");
+    } finally {
+      setDeletingTicketId(null);
     }
   };
 
@@ -542,7 +557,15 @@ export function TicketsReportsPage({
                             Close & Upload Transcript
                           </button>
                         ) : (
-                          <span className="field-hint">Archived in Discord</span>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            disabled={deletingTicketId === t.id}
+                            onClick={() => void handleDeleteTicket(t)}
+                          >
+                            <Trash2 size={13} />
+                            {deletingTicketId === t.id ? "Deleting…" : "Delete Ticket"}
+                          </button>
                         )}
                       </td>
                     </tr>

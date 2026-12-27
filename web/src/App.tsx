@@ -15,6 +15,7 @@ import { StreamsPage } from "./pages/StreamsPage";
 import { EmbedsPage } from "./pages/EmbedsPage";
 import { TicketsReportsPage } from "./pages/TicketsReportsPage";
 import { CommunityToolsPage } from "./pages/CommunityToolsPage";
+import { GatewayPage } from "./pages/GatewayPage";
 
 const EMPTY_META: DiscordGuildMeta = {
   channels: [],
@@ -28,7 +29,7 @@ function parseRoute(): {
   section: DashboardSection;
 } {
   const path = window.location.pathname;
-  const dashMatch = /^\/guilds\/(\d{17,20})(?:\/(overview|streams|embeds|tickets|community))?/.exec(
+  const dashMatch = /^\/guilds\/(\d{17,20})(?:\/(overview|streams|embeds|tickets|community|gateway))?/.exec(
     path,
   );
   if (dashMatch) {
@@ -270,10 +271,19 @@ export function App() {
             onChanged={reloadOverview}
             notify={notify}
           />
-        ) : (
+        ) : route.section === "community" ? (
           <CommunityToolsPage
             key={route.guildId}
             guildId={route.guildId}
+            meta={meta}
+            onChanged={reloadOverview}
+            notify={notify}
+          />
+        ) : (
+          <GatewayPage
+            key={route.guildId}
+            guildId={route.guildId}
+            config={overview.config}
             meta={meta}
             onChanged={reloadOverview}
             notify={notify}

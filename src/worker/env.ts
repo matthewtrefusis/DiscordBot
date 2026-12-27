@@ -6,6 +6,7 @@ export interface WorkerSecrets {
   YOUTUBE_API_KEY?: string;
   TWITCH_CLIENT_ID?: string;
   TWITCH_CLIENT_SECRET?: string;
+  COMPANION_SYNC_SECRET?: string;
 }
 
 export type AppEnv = Env & WorkerSecrets;

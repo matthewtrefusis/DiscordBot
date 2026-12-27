@@ -5,6 +5,7 @@ import {
   LogOut,
   Menu,
   Radio,
+  Server,
   ShieldAlert,
   Sparkles,
   Wrench,
@@ -19,7 +20,8 @@ export type DashboardSection =
   | "streams"
   | "embeds"
   | "tickets"
-  | "community";
+  | "community"
+  | "gateway";
 
 const NAV_ITEMS: Array<{
   id: DashboardSection;
@@ -31,6 +33,7 @@ const NAV_ITEMS: Array<{
   { id: "embeds", label: "Embed Composer", icon: Sparkles },
   { id: "tickets", label: "Tickets & Mod", icon: ShieldAlert },
   { id: "community", label: "Community Tools", icon: Wrench },
+  { id: "gateway", label: "Gateway Server", icon: Server },
 ];
 
 export function Layout({

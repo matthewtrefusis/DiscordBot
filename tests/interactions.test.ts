@@ -7,6 +7,7 @@ import { createFaq } from "../src/worker/db/faqs";
 import { createRolePanel } from "../src/worker/db/role-panels";
 import { createCustomCommand } from "../src/worker/db/custom-commands";
 import { createStreamSource } from "../src/worker/db/streams";
+import { closeTicket, createTicket } from "../src/worker/db/tickets";
 
 const GUILD_ID = "111111111111111111";
 const CHANNEL_ID = "222222222222222222";
@@ -870,5 +871,210 @@ describe("Discord Interactions Router", () => {
     expect(kickRes.status).toBe(200);
     expect(kickCalled).toBe(true);
     expect(followupText).toContain("Kicked");
+  });
+
+  it("renders Delete Ticket on closed controls and enforces moderator-only deletion (including 404 channel cleanup)", async () => {
+    const { privateKey, publicKeyHex } = await generateEd25519Keypair();
+    const testEnv = makeEnv(publicKeyHex);
+    await upsertGuildConfig(testEnv.DB, GUILD_ID, {
+      ticketLogChannelId: LOG_CHANNEL_ID,
+      modules: { tickets: true },
+    });
+
+    const openTicket = await createTicket(testEnv.DB, {
+      guildId: GUILD_ID,
+      channelId: "700000000000000021",
+      openerId: USER_ID,
+      openerTag: "alice",
+      subject: "Delete Flow",
+    });
+
+    const deletedChannels: string[] = [];
+    let editedControlsBody: {
+      components?: Array<{ components?: Array<{ custom_id?: string; label?: string }> }>;
+    } | null = null;
+    let return404OnDelete = false;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/channels/700000000000000021/messages") && (!init?.method || init.method === "GET")) {
+        return Response.json([]);
+      }
+      if (url.endsWith("/channels/700000000000000021/messages/ctrl-msg-21") && init?.method === "PATCH") {
+        editedControlsBody = JSON.parse(String(init.body));
+        return Response.json({ id: "ctrl-msg-21" });
+      }
+      if (init?.method === "DELETE" && url.includes("/channels/")) {
+        const match = /\/channels\/(\d+)/.exec(url);
+        if (match) deletedChannels.push(match[1]);
+        if (return404OnDelete) {
+          return Response.json({ message: "Unknown Channel" }, { status: 404 });
+        }
+        return new Response(null, { status: 204 });
+      }
+      return Response.json({ id: "ok" });
+    });
+
+    const modPerms = (1n << 40n).toString(); // MODERATE_MEMBERS
+
+    // 1. Non-moderator clicking delete on open ticket -> denied
+    const nonModOpenCtx = createExecutionContext();
+    const nonModOpenRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: "700000000000000021",
+          member: { user: { id: USER_ID, username: "alice" }, permissions: "0", roles: [] },
+          data: { custom_id: `ticket:delete:${openTicket.id}` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      nonModOpenCtx,
+    );
+    await waitOnExecutionContext(nonModOpenCtx);
+    expect(((await nonModOpenRes.json()) as { data: { content: string } }).data.content).toContain(
+      "Only moderators or ticket staff can delete closed tickets.",
+    );
+    expect(deletedChannels).toHaveLength(0);
+
+    // 2. Moderator clicking delete on OPEN ticket -> denied
+    const modOpenCtx = createExecutionContext();
+    const modOpenRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: "700000000000000021",
+          member: { user: { id: TARGET_ID, username: "mod" }, permissions: modPerms, roles: [] },
+          data: { custom_id: `ticket:delete:${openTicket.id}` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      modOpenCtx,
+    );
+    await waitOnExecutionContext(modOpenCtx);
+    expect(((await modOpenRes.json()) as { data: { content: string } }).data.content).toContain(
+      "Only closed tickets can be deleted",
+    );
+    expect(deletedChannels).toHaveLength(0);
+
+    // 3. Close ticket -> edited controls contain ticket:delete:<id> button
+    const closeCtx = createExecutionContext();
+    const closeRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          application_id: "999999999999999999",
+          token: "tok-close-21",
+          guild_id: GUILD_ID,
+          channel_id: "700000000000000021",
+          message: { id: "ctrl-msg-21" },
+          member: { user: { id: USER_ID, username: "alice" }, permissions: "0", roles: [] },
+          data: { custom_id: `ticket:close:${openTicket.id}` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      closeCtx,
+    );
+    await waitOnExecutionContext(closeCtx);
+    expect(closeRes.status).toBe(200);
+    const buttons = editedControlsBody?.components?.[0]?.components ?? [];
+    expect(buttons.some((b) => b.custom_id === `ticket:delete:${openTicket.id}` && b.label === "Delete Ticket")).toBe(
+      true,
+    );
+
+    // 4. Ticket opener (non-moderator) clicking delete on CLOSED ticket -> denied
+    const nonModClosedCtx = createExecutionContext();
+    const nonModClosedRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          guild_id: GUILD_ID,
+          channel_id: "700000000000000021",
+          member: { user: { id: USER_ID, username: "alice" }, permissions: "0", roles: [] },
+          data: { custom_id: `ticket:delete:${openTicket.id}` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      nonModClosedCtx,
+    );
+    await waitOnExecutionContext(nonModClosedCtx);
+    expect(((await nonModClosedRes.json()) as { data: { content: string } }).data.content).toContain(
+      "Only moderators or ticket staff can delete closed tickets.",
+    );
+    expect(deletedChannels).toHaveLength(0);
+    expect(
+      await testEnv.DB.prepare("SELECT id FROM tickets WHERE id = ?").bind(openTicket.id).first(),
+    ).toBeTruthy();
+
+    // 5. Moderator clicking delete on CLOSED ticket -> deletes channel and D1 row
+    const modDelCtx = createExecutionContext();
+    const modDelRes = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          application_id: "999999999999999999",
+          token: "tok-del-21",
+          guild_id: GUILD_ID,
+          channel_id: "700000000000000021",
+          member: { user: { id: TARGET_ID, username: "mod" }, permissions: modPerms, roles: [] },
+          data: { custom_id: `ticket:delete:${openTicket.id}` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      modDelCtx,
+    );
+    await waitOnExecutionContext(modDelCtx);
+    expect(modDelRes.status).toBe(200);
+    expect(deletedChannels).toEqual(["700000000000000021"]);
+    expect(
+      await testEnv.DB.prepare("SELECT id FROM tickets WHERE id = ?").bind(openTicket.id).first(),
+    ).toBeNull();
+
+    // 6. Already-deleted Discord channel (404) still cleans up D1 row
+    const missingChanTicket = await createTicket(testEnv.DB, {
+      guildId: GUILD_ID,
+      channelId: "700000000000000022",
+      openerId: USER_ID,
+      openerTag: "alice",
+      subject: "Already Gone",
+    });
+    await closeTicket(testEnv.DB, GUILD_ID, missingChanTicket.id);
+    return404OnDelete = true;
+
+    const del404Ctx = createExecutionContext();
+    const del404Res = await worker.fetch(
+      await signedPost(
+        "/",
+        {
+          type: 3,
+          application_id: "999999999999999999",
+          token: "tok-del-22",
+          guild_id: GUILD_ID,
+          channel_id: "700000000000000022",
+          member: { user: { id: TARGET_ID, username: "mod" }, permissions: modPerms, roles: [] },
+          data: { custom_id: `ticket:delete:${missingChanTicket.id}` },
+        },
+        privateKey,
+      ),
+      testEnv,
+      del404Ctx,
+    );
+    await waitOnExecutionContext(del404Ctx);
+    expect(del404Res.status).toBe(200);
+    expect(
+      await testEnv.DB.prepare("SELECT id FROM tickets WHERE id = ?").bind(missingChanTicket.id).first(),
+    ).toBeNull();
   });
 });

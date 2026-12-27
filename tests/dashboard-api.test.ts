@@ -4,6 +4,7 @@ import worker from "../src/worker/index";
 import type { AppEnv } from "../src/worker/env";
 import { encryptSessionPayload } from "../src/worker/lib/crypto";
 import { SESSION_COOKIE_NAME } from "../src/worker/api/auth";
+import { closeTicket, createTicket } from "../src/worker/db/tickets";
 
 const GUILD_ID = "111111111111111111";
 const OTHER_GUILD_ID = "222222222222222222";
@@ -501,5 +502,207 @@ describe("Dashboard API & Stateless AES-GCM OAuth2", () => {
     expect(targetData.config.modAppealUrl).toBe("https://example.com/appeal");
     expect(targetData.config.modules.polls).toBe(false);
     expect(targetData.stats).toMatchObject({ faqs: 1, rolePanels: 1, customCommands: 1 });
+  });
+
+  it("rejects deleting open tickets via API and deletes closed ticket channel + D1 row", async () => {
+    const testEnv = makeEnv();
+    const cookie = await sessionCookieHeader("ticket-delete-token");
+    const headers = {
+      Cookie: cookie,
+      "Content-Type": "application/json",
+      "X-Requested-With": "fetch",
+    };
+
+    const deletedChannels: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/users/@me/guilds")) {
+        return Response.json([
+          { id: GUILD_ID, name: "My Server", permissions: "32", owner: true },
+        ]);
+      }
+      if (init?.method === "DELETE" && url.includes("/channels/")) {
+        const match = /\/channels\/(\d+)/.exec(url);
+        if (match) deletedChannels.push(match[1]);
+        return new Response(null, { status: 204 });
+      }
+      return Response.json({ id: "ok" });
+    });
+
+    const ticket = await createTicket(testEnv.DB, {
+      guildId: GUILD_ID,
+      channelId: "700000000000000031",
+      openerId: "555555555555555555",
+      openerTag: "matthew",
+      subject: "API Delete Test",
+    });
+
+    // Open ticket rejected with 400
+    const openDel = await call(testEnv, `/api/guilds/${GUILD_ID}/tickets/${ticket.id}`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(openDel.status).toBe(400);
+    expect(deletedChannels).toHaveLength(0);
+
+    // Closed ticket deletes Discord channel + D1 row
+    await closeTicket(testEnv.DB, GUILD_ID, ticket.id);
+    const closedDel = await call(testEnv, `/api/guilds/${GUILD_ID}/tickets/${ticket.id}`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(closedDel.status).toBe(200);
+    expect(await closedDel.json()).toEqual({ ok: true });
+    expect(deletedChannels).toEqual(["700000000000000031"]);
+    expect(
+      await testEnv.DB.prepare("SELECT id FROM tickets WHERE id = ?").bind(ticket.id).first(),
+    ).toBeNull();
+  });
+
+  it("secures /api/companion sync/heartbeat with Bearer secret, ETag 304, and dashboard controls", async () => {
+    const baseEnv = makeEnv();
+    const syncSecret = "companion-sync-secret-for-tests";
+    const envWithSecret: AppEnv = {
+      ...baseEnv,
+      COMPANION_SYNC_SECRET: syncSecret,
+    };
+
+    // Without secret configured -> 503
+    const unconfRes = await call(baseEnv, "/api/companion/sync", {
+      headers: { Authorization: `Bearer ${syncSecret}` },
+    });
+    expect(unconfRes.status).toBe(503);
+
+    // Wrong bearer token -> 401
+    const unauthRes = await call(envWithSecret, "/api/companion/sync", {
+      headers: { Authorization: "Bearer wrong-token" },
+    });
+    expect(unauthRes.status).toBe(401);
+
+    const cookie = await sessionCookieHeader("companion-dashboard-token");
+    const adminHeaders = {
+      Cookie: cookie,
+      "Content-Type": "application/json",
+      "X-Requested-With": "fetch",
+    };
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/users/@me/guilds")) {
+        return Response.json([
+          { id: GUILD_ID, name: "My Server", permissions: "32", owner: true },
+        ]);
+      }
+      return Response.json({ id: "ok" });
+    });
+
+    // Update guild companion welcome + automod config
+    const cfgRes = await call(envWithSecret, `/api/guilds/${GUILD_ID}/config`, {
+      method: "PATCH",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        companion: {
+          welcome: {
+            enabled: true,
+            channelId: CHANNEL_ID,
+            message: "Welcome {user}!",
+            useEmbed: true,
+            embedColor: 0x6366f1,
+            autoRoleIds: [ROLE_ID],
+            goodbyeEnabled: false,
+            goodbyeChannelId: null,
+            goodbyeMessage: "Bye {username}",
+          },
+          automod: {
+            enabled: true,
+            antiSpamEnabled: true,
+            spamMaxMessages: 6,
+            spamIntervalSeconds: 5,
+            spamTimeoutSeconds: 120,
+            blockInvites: true,
+            blockLinks: true,
+            allowedDomains: ["youtube.com", "twitch.tv"],
+            exemptRoleIds: [],
+            exemptChannelIds: [],
+            logViolations: true,
+          },
+        },
+      }),
+    });
+    expect(cfgRes.status).toBe(200);
+
+    // Update global presence via dashboard endpoint
+    const presRes = await call(envWithSecret, `/api/guilds/${GUILD_ID}/companion/presence`, {
+      method: "PATCH",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        status: "dnd",
+        activityType: "playing",
+        activityText: "with Oracle Free",
+      }),
+    });
+    expect(presRes.status).toBe(200);
+
+    // Initial sync returns 200 + ETag + updated presence/guild config
+    const sync1 = await call(envWithSecret, "/api/companion/sync", {
+      headers: { Authorization: `Bearer ${syncSecret}` },
+    });
+    expect(sync1.status).toBe(200);
+    const etag = sync1.headers.get("etag");
+    expect(etag).toBeTruthy();
+    const syncBody = (await sync1.json()) as {
+      presence: { status: string; activityType: string; activityText: string };
+      guilds: Record<string, { companion: { welcome: { autoRoleIds: string[] }; automod: { spamMaxMessages: number } } }>;
+    };
+    expect(syncBody.presence).toEqual({
+      status: "dnd",
+      activityType: "playing",
+      activityText: "with Oracle Free",
+    });
+    expect(syncBody.guilds[GUILD_ID].companion.welcome.autoRoleIds).toEqual([ROLE_ID]);
+    expect(syncBody.guilds[GUILD_ID].companion.automod.spamMaxMessages).toBe(6);
+
+    // Matching ETag returns 304 Not Modified
+    const sync304 = await call(envWithSecret, "/api/companion/sync", {
+      headers: {
+        Authorization: `Bearer ${syncSecret}`,
+        "If-None-Match": etag!,
+      },
+    });
+    expect(sync304.status).toBe(304);
+
+    // Heartbeat persists and surfaces in GET /api/guilds/:guildId/companion
+    const hbRes = await call(envWithSecret, "/api/companion/heartbeat", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${syncSecret}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        hostname: "oci-arm-1",
+        arch: "arm64",
+        guildsCount: 2,
+        pingMs: 38,
+        uptimeSec: 1200,
+        memoryMb: 92.4,
+        version: "1.0.0",
+      }),
+    });
+    expect(hbRes.status).toBe(200);
+
+    const statusRes = await call(envWithSecret, `/api/guilds/${GUILD_ID}/companion`, {
+      headers: { Cookie: cookie },
+    });
+    expect(statusRes.status).toBe(200);
+    const statusJson = (await statusRes.json()) as {
+      syncConfigured: boolean;
+      status: { hostname: string; arch: string; memoryMb: number } | null;
+      presence: { status: string };
+    };
+    expect(statusJson.syncConfigured).toBe(true);
+    expect(statusJson.status?.hostname).toBe("oci-arm-1");
+    expect(statusJson.status?.arch).toBe("arm64");
+    expect(statusJson.status?.memoryMb).toBe(92.4);
+    expect(statusJson.presence.status).toBe("dnd");
   });
 });

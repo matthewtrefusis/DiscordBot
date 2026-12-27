@@ -5,7 +5,7 @@ import { getTicketById, listTickets } from "../../db/tickets";
 import { sendChannelMessage } from "../../lib/discord-api";
 import { formatTicketPanelMessage } from "../../lib/discord-format";
 import { errorMessage } from "../../lib/logger";
-import { closeTicketChannel } from "../../services/ticket-service";
+import { closeTicketChannel, deleteTicketChannel } from "../../services/ticket-service";
 import {
   formatZodError,
   requireAuth,
@@ -62,6 +62,24 @@ ticketsRoutes.patch("/:id/close", async (c) => {
     const closedBy = session.u.globalName ?? session.u.username;
     const updated = await closeTicketChannel(c.env, ticket, `${closedBy} (Dashboard)`);
     return c.json({ ticket: updated });
+  } catch (error) {
+    return c.json({ error: errorMessage(error) }, 502);
+  }
+});
+
+ticketsRoutes.delete("/:id", async (c) => {
+  const guildId = c.req.param("guildId")!;
+  const id = c.req.param("id");
+  const session = c.get("session");
+  const ticket = await getTicketById(c.env.DB, guildId, id);
+  if (!ticket) return c.json({ error: "Ticket not found." }, 404);
+  if (ticket.status !== "closed") {
+    return c.json({ error: "Close the ticket before deleting it." }, 400);
+  }
+  try {
+    const deletedBy = session.u.globalName ?? session.u.username;
+    await deleteTicketChannel(c.env, ticket, `${deletedBy} (Dashboard)`);
+    return c.json({ ok: true });
   } catch (error) {
     return c.json({ error: errorMessage(error) }, 502);
   }

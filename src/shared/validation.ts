@@ -34,6 +34,75 @@ export const moduleTogglesSchema = z.object({
   polls: z.boolean().optional(),
 });
 
+export const companionPresenceSchema = z.object({
+  status: z.enum(["online", "idle", "dnd"]),
+  activityType: z.enum(["none", "playing", "watching", "listening", "competing"]),
+  activityText: z.string().trim().max(128),
+});
+
+export const companionWelcomeSchema = z.object({
+  enabled: z.boolean(),
+  channelId: snowflakeSchema.nullable(),
+  message: z.string().trim().min(1, "Welcome message is required.").max(1000),
+  useEmbed: z.boolean(),
+  embedColor: z.number().int().min(0).max(0xffffff),
+  autoRoleIds: z
+    .array(snowflakeSchema)
+    .max(5, "Up to 5 auto-roles are supported.")
+    .transform((ids) => [...new Set(ids)]),
+  goodbyeEnabled: z.boolean(),
+  goodbyeChannelId: snowflakeSchema.nullable(),
+  goodbyeMessage: z.string().trim().min(1, "Goodbye message is required.").max(1000),
+});
+
+const domainSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .transform((d) => d.replace(/^www\./, ""))
+  .refine(
+    (d) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(d),
+    "Allowed domains must be valid hostnames like youtube.com.",
+  );
+
+export const companionAutoModSchema = z.object({
+  enabled: z.boolean(),
+  antiSpamEnabled: z.boolean(),
+  spamMaxMessages: z.number().int().min(3).max(20),
+  spamIntervalSeconds: z.number().int().min(3).max(60),
+  spamTimeoutSeconds: z.number().int().min(0).max(3600),
+  blockInvites: z.boolean(),
+  blockLinks: z.boolean(),
+  allowedDomains: z
+    .array(domainSchema)
+    .max(20)
+    .transform((list) => [...new Set(list)]),
+  exemptRoleIds: z
+    .array(snowflakeSchema)
+    .max(10)
+    .transform((ids) => [...new Set(ids)]),
+  exemptChannelIds: z
+    .array(snowflakeSchema)
+    .max(10)
+    .transform((ids) => [...new Set(ids)]),
+  logViolations: z.boolean(),
+});
+
+export const companionGuildConfigSchema = z.object({
+  welcome: companionWelcomeSchema,
+  automod: companionAutoModSchema,
+});
+
+export const companionHeartbeatSchema = z.object({
+  hostname: z.string().trim().min(1).max(120),
+  arch: z.string().trim().min(1).max(40),
+  guildsCount: z.number().int().min(0).max(100000),
+  pingMs: z.number().int().min(-1).max(60000),
+  uptimeSec: z.number().int().min(0),
+  memoryMb: z.number().min(0).max(65536),
+  version: z.string().trim().min(1).max(40),
+});
+
 export const guildConfigUpdateSchema = z.object({
   modLogChannelId: nullableSnowflakeSchema,
   reportsChannelId: nullableSnowflakeSchema,
@@ -45,6 +114,7 @@ export const guildConfigUpdateSchema = z.object({
   streamDefaultTemplate: z.string().trim().max(1000).nullable().optional(),
   modDmEnabled: z.boolean().optional(),
   modAppealUrl: httpsUrlSchema.or(z.literal("")).nullable().optional(),
+  companion: companionGuildConfigSchema.optional(),
   modules: moduleTogglesSchema.optional(),
 });
 

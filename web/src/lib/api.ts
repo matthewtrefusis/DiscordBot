@@ -1,5 +1,7 @@
 import type {
   AuthMeResponse,
+  CompanionGuildStatusResponse,
+  CompanionPresenceConfig,
   CustomCommand,
   DiscordGuildMeta,
   EmbedDraft,
@@ -94,6 +96,16 @@ export const api = {
     ),
   getHealth: (guildId: string) =>
     request<GuildHealthResponse>(`/api/guilds/${guildId}/health`),
+  getCompanion: (guildId: string) =>
+    request<CompanionGuildStatusResponse>(`/api/guilds/${guildId}/companion`),
+  updateCompanionPresence: (guildId: string, presence: CompanionPresenceConfig) =>
+    request<{ presence: CompanionPresenceConfig }>(
+      `/api/guilds/${guildId}/companion/presence`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(presence),
+      },
+    ),
   exportBackup: (guildId: string) =>
     request<GuildBackupPayload>(`/api/guilds/${guildId}/export`),
   importBackup: (guildId: string, payload: unknown) =>
@@ -182,6 +194,10 @@ export const api = {
   closeTicket: (guildId: string, id: string) =>
     request<{ ticket: Ticket }>(`/api/guilds/${guildId}/tickets/${id}/close`, {
       method: "PATCH",
+    }),
+  deleteTicket: (guildId: string, id: string) =>
+    request<{ ok: boolean }>(`/api/guilds/${guildId}/tickets/${id}`, {
+      method: "DELETE",
     }),
 
   listReports: (guildId: string, status?: ReportStatus) =>

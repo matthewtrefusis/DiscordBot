@@ -8,3 +8,6 @@ TWITCH_CLIENT_SECRET=your-twitch-client-secret
 # New secrets for Discord OAuth2 Web Dashboard login
 DISCORD_CLIENT_ID=your-discord-application-client-id
 DISCORD_CLIENT_SECRET=your-discord-oauth2-client-secret
+
+# Optional secret for Oracle Always Free Gateway Companion sync
+COMPANION_SYNC_SECRET=generate-a-long-random-hex-secret

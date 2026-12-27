@@ -1,13 +1,16 @@
 import {
   CLOSED_REPORT_RETENTION_DAYS,
   CLOSED_TICKET_RETENTION_DAYS,
+  DEFAULT_COMPANION_GUILD_CONFIG,
   DEFAULT_MODULES,
   FAILED_ANNOUNCEMENT_RETENTION_DAYS,
   MAX_MOD_CASES_PER_GUILD,
   MOD_CASE_RETENTION_DAYS,
+  normalizeCompanionGuildConfig,
 } from "../../shared/discord-constants";
 import type {
   ActivityEvent,
+  CompanionGuildConfig,
   GuildConfig,
   GuildOverviewStats,
   ModuleToggles,
@@ -29,8 +32,18 @@ interface GuildConfigRow {
   stream_default_template: string | null;
   mod_dm_enabled: number;
   mod_appeal_url: string | null;
+  companion_json: string;
   modules_json: string;
   updated_at: number;
+}
+
+function parseCompanion(raw: string | null | undefined): CompanionGuildConfig {
+  if (!raw) return normalizeCompanionGuildConfig(DEFAULT_COMPANION_GUILD_CONFIG);
+  try {
+    return normalizeCompanionGuildConfig(JSON.parse(raw));
+  } catch {
+    return normalizeCompanionGuildConfig(DEFAULT_COMPANION_GUILD_CONFIG);
+  }
 }
 
 function parseModules(raw: string): ModuleToggles {
@@ -74,6 +87,7 @@ export async function getGuildConfig(
       streamDefaultTemplate: null,
       modDmEnabled: false,
       modAppealUrl: null,
+      companion: normalizeCompanionGuildConfig(DEFAULT_COMPANION_GUILD_CONFIG),
       modules: { ...DEFAULT_MODULES },
       updatedAt: 0,
     };
@@ -91,6 +105,7 @@ export async function getGuildConfig(
     streamDefaultTemplate: row.stream_default_template,
     modDmEnabled: row.mod_dm_enabled === 1,
     modAppealUrl: row.mod_appeal_url ?? null,
+    companion: parseCompanion(row.companion_json),
     modules: parseModules(row.modules_json),
     updatedAt: row.updated_at,
   };
@@ -107,6 +122,7 @@ export interface GuildConfigPatch {
   streamDefaultTemplate?: string | null;
   modDmEnabled?: boolean;
   modAppealUrl?: string | null;
+  companion?: CompanionGuildConfig;
   modules?: Partial<ModuleToggles>;
 }
 
@@ -150,6 +166,10 @@ export async function upsertGuildConfig(
     modDmEnabled:
       patch.modDmEnabled !== undefined ? patch.modDmEnabled : current.modDmEnabled,
     modAppealUrl: appealUrl,
+    companion:
+      patch.companion !== undefined
+        ? normalizeCompanionGuildConfig(patch.companion)
+        : current.companion,
     modules: {
       ...current.modules,
       ...(patch.modules ?? {}),
@@ -163,8 +183,8 @@ export async function upsertGuildConfig(
          guild_id, mod_log_channel_id, reports_channel_id,
          ticket_category_id, ticket_staff_role_id, ticket_log_channel_id,
          stream_default_channel_id, stream_default_role_id, stream_default_template,
-         mod_dm_enabled, mod_appeal_url, modules_json, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         mod_dm_enabled, mod_appeal_url, companion_json, modules_json, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(guild_id) DO UPDATE SET
          mod_log_channel_id = excluded.mod_log_channel_id,
          reports_channel_id = excluded.reports_channel_id,
@@ -176,6 +196,7 @@ export async function upsertGuildConfig(
          stream_default_template = excluded.stream_default_template,
          mod_dm_enabled = excluded.mod_dm_enabled,
          mod_appeal_url = excluded.mod_appeal_url,
+         companion_json = excluded.companion_json,
          modules_json = excluded.modules_json,
          updated_at = excluded.updated_at`,
     )
@@ -191,12 +212,29 @@ export async function upsertGuildConfig(
       next.streamDefaultTemplate,
       next.modDmEnabled ? 1 : 0,
       next.modAppealUrl,
+      JSON.stringify(next.companion),
       JSON.stringify(next.modules),
       next.updatedAt,
     )
     .run();
 
   return next;
+}
+
+export async function listAllCompanionGuildConfigs(
+  db: D1Database,
+): Promise<Record<string, { modLogChannelId: string | null; companion: CompanionGuildConfig }>> {
+  const { results } = await db
+    .prepare("SELECT guild_id, mod_log_channel_id, companion_json FROM guild_configs")
+    .all<{ guild_id: string; mod_log_channel_id: string | null; companion_json: string }>();
+  const out: Record<string, { modLogChannelId: string | null; companion: CompanionGuildConfig }> = {};
+  for (const row of results ?? []) {
+    out[row.guild_id] = {
+      modLogChannelId: row.mod_log_channel_id,
+      companion: parseCompanion(row.companion_json),
+    };
+  }
+  return out;
 }
 
 export async function getGuildOverviewStats(

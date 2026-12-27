@@ -42,8 +42,9 @@ Visit `https://<your-worker-url>/` in a browser and click **Log in with Discord*
 - **Overview**: Module toggles (including Native Polls), core channel/role wiring, **Bot Permissions & Channel Health Check** (verifies required channel permissions + role hierarchy against role panels), recent activity, live **Cloudflare Storage Footprint** meter, one-click **Prune Archived Records**, and **JSON Backup Export / Import** (version 2 config, FAQs, role panels, custom commands).
 - **Stream Alerts**: Default announcement channel/role/template with live Discord preview + add/pause/resume/test/delete YouTube & Twitch sources (seeds initial state so old uploads don't spam), **YouTube Shorts filter** (`<=60s`), **Edit alert on offline** (replaces live alert with a `STREAM ENDED` embed), and inline **Edit Overrides** per creator.
 - **Embed Composer**: Visual embed builder with 4 one-click **Starter Templates**, sticky live dark-mode Discord preview, instant zero-storage send, and ephemeral scheduled queue.
-- **Tickets & Mod**: Stateless **multi-category ticket panel designer** (1–5 buttons with presets and custom slugs), optional **DM Moderated Members** toggle + **Appeal URL** link button, active tickets table with close + Discord transcript upload, report triage queue, and rolling moderation case log.
+- **Tickets & Mod**: Stateless **multi-category ticket panel designer** (1–5 buttons with presets and custom slugs), optional **DM Moderated Members** toggle + **Appeal URL** link button, active tickets table with close + Discord transcript upload, moderator-only **Delete Ticket** button, report triage queue, and rolling moderation case log.
 - **Community Tools**: Role button panel builder & live Discord deploy/sync, FAQ manager, and native guild custom slash command editor with **variable interpolation** (`{user}`, `{username}`, `{channel}`, `{server}`).
+- **Gateway Server (Oracle Always Free)**: Live companion heartbeat card, **Welcome / Goodbye & Auto-Roles**, **Real-Time AutoMod** (anti-spam, invites, link allowlist), and **Global Bot Presence** synced over HTTPS + `ETag` with zero KV and zero open firewall ports (see [companion/README.md](companion/README.md)).
 
 ## Upgrade / Clean-Slate Setup
 
@@ -51,8 +52,9 @@ Visit `https://<your-worker-url>/` in a browser and click **Log in with Discord*
 No existing Cloudflare resource IDs or secret names were changed:
 - Worker name: `discordbot`
 - D1 database: `discordbot-scheduler` (`f168be31-c218-4b23-a82d-cda2e1f2c09e`)
-- Existing migrations `migrations/0001_scheduled_items.sql` and `migrations/0002_v2_schema.sql` are preserved untouched; v2.1 columns apply via `migrations/0003_v2_enhancements.sql` (0 new tables, 6 columns).
+- Existing migrations `0001`–`0003` are preserved untouched; the Hybrid OCI companion config adds a single column via `migrations/0004_companion_gateway.sql` (0 new tables).
 - Reused Worker secrets: `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN`, `YOUTUBE_API_KEY`, `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`.
+- Optional secret for the Oracle Always Free companion: `COMPANION_SYNC_SECRET`.
 
 *(Optional cleanup after verifying v2: the old KV namespace `FEEDBACK_CONFIG` is no longer bound in `wrangler.jsonc` and can be deleted in the Cloudflare Dashboard whenever you're ready.)*
 

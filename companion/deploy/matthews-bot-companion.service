@@ -1,0 +1,24 @@
+[Unit]
+Description=Matthew's Bot Discord Gateway Companion
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=matthewsbot
+Group=matthewsbot
+WorkingDirectory=/opt/matthews-bot-companion
+EnvironmentFile=/opt/matthews-bot-companion/.env
+Environment=NODE_ENV=production
+Environment=NODE_OPTIONS=--max-old-space-size=256
+ExecStart=/usr/bin/node /opt/matthews-bot-companion/dist/index.js
+Restart=always
+RestartSec=10
+MemoryMax=384M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

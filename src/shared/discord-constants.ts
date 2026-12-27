@@ -141,3 +141,158 @@ export const CLOSED_TICKET_RETENTION_DAYS = 7;
 export const CLOSED_REPORT_RETENTION_DAYS = 14;
 export const MOD_CASE_RETENTION_DAYS = 30;
 export const FAILED_ANNOUNCEMENT_RETENTION_DAYS = 3;
+
+export const DEFAULT_COMPANION_PRESENCE = {
+  status: "online" as const,
+  activityType: "watching" as const,
+  activityText: "streams · /help",
+};
+
+export const DEFAULT_COMPANION_GUILD_CONFIG = {
+  welcome: {
+    enabled: false,
+    channelId: null as string | null,
+    message: "Welcome {user} to **{server}**! You are member #{memberCount}.",
+    useEmbed: true,
+    embedColor: 0x6366f1,
+    autoRoleIds: [] as string[],
+    goodbyeEnabled: false,
+    goodbyeChannelId: null as string | null,
+    goodbyeMessage: "**{username}** left **{server}**.",
+  },
+  automod: {
+    enabled: false,
+    antiSpamEnabled: true,
+    spamMaxMessages: 5,
+    spamIntervalSeconds: 6,
+    spamTimeoutSeconds: 60,
+    blockInvites: true,
+    blockLinks: false,
+    allowedDomains: ["youtube.com", "youtu.be", "twitch.tv"],
+    exemptRoleIds: [] as string[],
+    exemptChannelIds: [] as string[],
+    logViolations: true,
+  },
+};
+
+const VALID_PRESENCE_STATUSES = new Set(["online", "idle", "dnd"]);
+const VALID_ACTIVITY_TYPES = new Set([
+  "none",
+  "playing",
+  "watching",
+  "listening",
+  "competing",
+]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asSnowflakeList(value: unknown, max: number): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item === "string" && /^\d{17,20}$/.test(item) && !seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+      if (out.length >= max) break;
+    }
+  }
+  return out;
+}
+
+function asDomainList(value: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(value)) return [...fallback];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item === "string") {
+      const clean = item.trim().toLowerCase().replace(/^www\./, "");
+      if (/^[a-z0-9.-]+\.[a-z]{2,}$/.test(clean) && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+        if (out.length >= 20) break;
+      }
+    }
+  }
+  return out;
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+export function normalizeCompanionPresence(raw: unknown): {
+  status: "online" | "idle" | "dnd";
+  activityType: "none" | "playing" | "watching" | "listening" | "competing";
+  activityText: string;
+} {
+  const obj = isPlainObject(raw) ? raw : {};
+  const status =
+    typeof obj.status === "string" && VALID_PRESENCE_STATUSES.has(obj.status)
+      ? (obj.status as "online" | "idle" | "dnd")
+      : DEFAULT_COMPANION_PRESENCE.status;
+  const activityType =
+    typeof obj.activityType === "string" && VALID_ACTIVITY_TYPES.has(obj.activityType)
+      ? (obj.activityType as "none" | "playing" | "watching" | "listening" | "competing")
+      : DEFAULT_COMPANION_PRESENCE.activityType;
+  const activityText =
+    typeof obj.activityText === "string"
+      ? obj.activityText.trim().slice(0, 128)
+      : DEFAULT_COMPANION_PRESENCE.activityText;
+  return { status, activityType, activityText };
+}
+
+export function normalizeCompanionGuildConfig(raw: unknown) {
+  const obj = isPlainObject(raw) ? raw : {};
+  const w = isPlainObject(obj.welcome) ? obj.welcome : {};
+  const a = isPlainObject(obj.automod) ? obj.automod : {};
+  const dw = DEFAULT_COMPANION_GUILD_CONFIG.welcome;
+  const da = DEFAULT_COMPANION_GUILD_CONFIG.automod;
+
+  const welcomeChannelId =
+    typeof w.channelId === "string" && /^\d{17,20}$/.test(w.channelId)
+      ? w.channelId
+      : null;
+  const goodbyeChannelId =
+    typeof w.goodbyeChannelId === "string" && /^\d{17,20}$/.test(w.goodbyeChannelId)
+      ? w.goodbyeChannelId
+      : null;
+
+  return {
+    welcome: {
+      enabled: typeof w.enabled === "boolean" ? w.enabled : dw.enabled,
+      channelId: welcomeChannelId,
+      message:
+        typeof w.message === "string" && w.message.trim().length > 0
+          ? w.message.trim().slice(0, 1000)
+          : dw.message,
+      useEmbed: typeof w.useEmbed === "boolean" ? w.useEmbed : dw.useEmbed,
+      embedColor: clampInt(w.embedColor, 0, 0xffffff, dw.embedColor),
+      autoRoleIds: asSnowflakeList(w.autoRoleIds, 5),
+      goodbyeEnabled:
+        typeof w.goodbyeEnabled === "boolean" ? w.goodbyeEnabled : dw.goodbyeEnabled,
+      goodbyeChannelId,
+      goodbyeMessage:
+        typeof w.goodbyeMessage === "string" && w.goodbyeMessage.trim().length > 0
+          ? w.goodbyeMessage.trim().slice(0, 1000)
+          : dw.goodbyeMessage,
+    },
+    automod: {
+      enabled: typeof a.enabled === "boolean" ? a.enabled : da.enabled,
+      antiSpamEnabled:
+        typeof a.antiSpamEnabled === "boolean" ? a.antiSpamEnabled : da.antiSpamEnabled,
+      spamMaxMessages: clampInt(a.spamMaxMessages, 3, 20, da.spamMaxMessages),
+      spamIntervalSeconds: clampInt(a.spamIntervalSeconds, 3, 60, da.spamIntervalSeconds),
+      spamTimeoutSeconds: clampInt(a.spamTimeoutSeconds, 0, 3600, da.spamTimeoutSeconds),
+      blockInvites: typeof a.blockInvites === "boolean" ? a.blockInvites : da.blockInvites,
+      blockLinks: typeof a.blockLinks === "boolean" ? a.blockLinks : da.blockLinks,
+      allowedDomains: asDomainList(a.allowedDomains, da.allowedDomains),
+      exemptRoleIds: asSnowflakeList(a.exemptRoleIds, 10),
+      exemptChannelIds: asSnowflakeList(a.exemptChannelIds, 10),
+      logViolations: typeof a.logViolations === "boolean" ? a.logViolations : da.logViolations,
+    },
+  };
+}

@@ -5,10 +5,12 @@ import {
   claimTicket,
   closeTicket,
   createTicket,
+  deleteTicket,
   findOpenTicketForUser,
 } from "../db/tickets";
 import type { AppEnv } from "../env";
 import {
+  DiscordApiError,
   createGuildChannel,
   deleteChannel,
   editChannelMessage,
@@ -328,7 +330,42 @@ export async function closeTicketChannel(
       controlMessageId,
       formatTicketControlsMessage(updated),
     ).catch(() => {});
+  } else {
+    await sendChannelMessage(
+      env.DISCORD_BOT_TOKEN,
+      ticket.channelId,
+      formatTicketControlsMessage(updated),
+    ).catch(() => {});
   }
 
   return updated;
+}
+
+export async function deleteTicketChannel(
+  env: AppEnv,
+  ticket: Ticket,
+  deletedByTag?: string,
+): Promise<void> {
+  if (!env.DISCORD_BOT_TOKEN) {
+    throw new Error("DISCORD_BOT_TOKEN is not configured.");
+  }
+  if (ticket.status !== "closed") {
+    throw new Error("Only closed tickets can be deleted.");
+  }
+
+  const reason = deletedByTag
+    ? `Closed ticket deleted by ${deletedByTag}`
+    : "Closed ticket deleted";
+
+  try {
+    await deleteChannel(env.DISCORD_BOT_TOKEN, ticket.channelId, reason);
+  } catch (error) {
+    if (error instanceof DiscordApiError && error.status === 404) {
+      // Channel was already deleted manually in Discord; still clean up D1 row.
+    } else {
+      throw error;
+    }
+  }
+
+  await deleteTicket(env.DB, ticket.guildId, ticket.id);
 }

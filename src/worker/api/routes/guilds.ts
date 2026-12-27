@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { GuildBackupPayload, ManageableGuild } from "../../../shared/types";
 import {
+  companionPresenceSchema,
   guildBackupImportSchema,
   guildConfigUpdateSchema,
 } from "../../../shared/validation";
@@ -38,6 +39,11 @@ import {
   requireGuildAdmin,
   type ApiEnv,
 } from "../middleware";
+import {
+  getCompanionHeartbeat,
+  getCompanionPresence,
+  setCompanionPresence,
+} from "./companion";
 
 export const guildsRoutes = new Hono<ApiEnv>();
 
@@ -156,6 +162,31 @@ guildsRoutes.get("/:guildId/health", requireGuildAdmin, async (c) => {
   }
 });
 
+guildsRoutes.get("/:guildId/companion", requireGuildAdmin, async (c) => {
+  const guildId = c.req.param("guildId")!;
+  const [status, presence, config] = await Promise.all([
+    getCompanionHeartbeat(c.env.DB),
+    getCompanionPresence(c.env.DB),
+    getGuildConfig(c.env.DB, guildId),
+  ]);
+  return c.json({
+    syncConfigured: Boolean(c.env.COMPANION_SYNC_SECRET),
+    status,
+    presence,
+    config: config.companion,
+  });
+});
+
+guildsRoutes.patch("/:guildId/companion/presence", requireGuildAdmin, async (c) => {
+  const raw = await c.req.json().catch(() => null);
+  const parsed = companionPresenceSchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: formatZodError(parsed.error.issues) }, 400);
+  }
+  await setCompanionPresence(c.env.DB, parsed.data);
+  return c.json({ presence: parsed.data });
+});
+
 guildsRoutes.get("/:guildId/export", requireGuildAdmin, async (c) => {
   const guildId = c.req.param("guildId")!;
   const [config, faqs, rolePanels, customCommands] = await Promise.all([
@@ -179,6 +210,7 @@ guildsRoutes.get("/:guildId/export", requireGuildAdmin, async (c) => {
       streamDefaultTemplate: config.streamDefaultTemplate,
       modDmEnabled: config.modDmEnabled,
       modAppealUrl: config.modAppealUrl,
+      companion: config.companion,
       modules: config.modules,
     },
     faqs: faqs.map((f) => ({

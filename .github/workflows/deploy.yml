@@ -36,6 +36,12 @@ jobs:
       - name: Verify Wrangler bundle
         run: npx wrangler deploy --dry-run
 
+      - name: Build & test OCI Gateway companion
+        run: |
+          npm ci --prefix companion
+          npm run build --prefix companion
+          npm test --prefix companion
+
   deploy:
     name: Migrate D1 & Deploy Worker
     needs: check

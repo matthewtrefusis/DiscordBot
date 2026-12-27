@@ -404,11 +404,13 @@ export async function createGuildChannel(
 export async function deleteChannel(
   botToken: string,
   channelId: string,
+  reason?: string,
 ): Promise<void> {
   await discordRequest({
     method: "DELETE",
     path: `/channels/${encodeURIComponent(channelId)}`,
     botToken,
+    reason,
   });
 }
 

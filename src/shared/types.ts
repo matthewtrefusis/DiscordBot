@@ -24,6 +24,7 @@ export interface GuildConfig {
   streamDefaultTemplate: string | null;
   modDmEnabled: boolean;
   modAppealUrl: string | null;
+  companion: CompanionGuildConfig;
   modules: ModuleToggles;
   updatedAt: number;
 }
@@ -334,4 +335,68 @@ export interface GuildBackupPayload {
     embed: EmbedDraft | null;
     ephemeral: boolean;
   }>;
+}
+
+export type CompanionPresenceStatus = "online" | "idle" | "dnd";
+
+export type CompanionActivityType =
+  | "none"
+  | "playing"
+  | "watching"
+  | "listening"
+  | "competing";
+
+export interface CompanionPresenceConfig {
+  status: CompanionPresenceStatus;
+  activityType: CompanionActivityType;
+  activityText: string;
+}
+
+export interface CompanionWelcomeConfig {
+  enabled: boolean;
+  channelId: string | null;
+  message: string;
+  useEmbed: boolean;
+  embedColor: number;
+  autoRoleIds: string[];
+  goodbyeEnabled: boolean;
+  goodbyeChannelId: string | null;
+  goodbyeMessage: string;
+}
+
+export interface CompanionAutoModConfig {
+  enabled: boolean;
+  antiSpamEnabled: boolean;
+  spamMaxMessages: number;
+  spamIntervalSeconds: number;
+  spamTimeoutSeconds: number;
+  blockInvites: boolean;
+  blockLinks: boolean;
+  allowedDomains: string[];
+  exemptRoleIds: string[];
+  exemptChannelIds: string[];
+  logViolations: boolean;
+}
+
+export interface CompanionGuildConfig {
+  welcome: CompanionWelcomeConfig;
+  automod: CompanionAutoModConfig;
+}
+
+export interface CompanionHeartbeat {
+  hostname: string;
+  arch: string;
+  guildsCount: number;
+  pingMs: number;
+  uptimeSec: number;
+  memoryMb: number;
+  version: string;
+  lastSeenAt: number;
+}
+
+export interface CompanionGuildStatusResponse {
+  syncConfigured: boolean;
+  status: CompanionHeartbeat | null;
+  presence: CompanionPresenceConfig;
+  config: CompanionGuildConfig;
 }

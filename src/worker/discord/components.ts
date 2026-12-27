@@ -15,11 +15,16 @@ import {
   formatTicketControlsMessage,
 } from "../lib/discord-format";
 import { errorMessage } from "../lib/logger";
-import { claimTicketRecord, closeTicketChannel } from "../services/ticket-service";
+import {
+  claimTicketRecord,
+  closeTicketChannel,
+  deleteTicketChannel,
+} from "../services/ticket-service";
 import {
   deferredEphemeral,
   ephemeralMessage,
   isRecord,
+  isTicketModerator,
   isTicketStaff,
   updateMessageReply,
   type InteractionContext,
@@ -94,8 +99,8 @@ export async function handleComponentInteraction(
     });
   }
 
-  // Ticket claim / close
-  const ticketMatch = /^ticket:(claim|close):([0-9a-f-]{36})$/.exec(customId);
+  // Ticket claim / close / delete
+  const ticketMatch = /^ticket:(claim|close|delete):([0-9a-f-]{36})$/.exec(customId);
   if (ticketMatch) {
     const [, action, ticketId] = ticketMatch;
     const config = await getGuildConfig(ctx.env.DB, ctx.guildId);
@@ -106,6 +111,47 @@ export async function handleComponentInteraction(
     if (!ticket) {
       return ephemeralMessage("This ticket could not be found.");
     }
+
+    if (action === "delete") {
+      if (!isTicketModerator(ctx, config.ticketStaffRoleId)) {
+        return ephemeralMessage(
+          "Only moderators or ticket staff can delete closed tickets.",
+        );
+      }
+      if (ticket.status !== "closed") {
+        return ephemeralMessage(
+          "Only closed tickets can be deleted. Close the ticket first so its transcript is saved.",
+        );
+      }
+      const appId =
+        typeof ctx.interaction.application_id === "string"
+          ? ctx.interaction.application_id
+          : null;
+      const token =
+        typeof ctx.interaction.token === "string" ? ctx.interaction.token : null;
+      if (!appId || !token) return ephemeralMessage("Missing follow-up token.");
+
+      ctx.ctx.waitUntil(
+        (async () => {
+          try {
+            await deleteTicketChannel(ctx.env, ticket, ctx.userTag);
+            await sendInteractionFollowup(appId, token, {
+              content: "Closed ticket channel and record deleted.",
+              flags: 64,
+              allowed_mentions: { parse: [] },
+            }).catch(() => {});
+          } catch (error) {
+            await sendInteractionFollowup(appId, token, {
+              content: `Could not delete ticket: ${errorMessage(error)}`,
+              flags: 64,
+              allowed_mentions: { parse: [] },
+            }).catch(() => {});
+          }
+        })(),
+      );
+      return deferredEphemeral();
+    }
+
     if (ticket.status === "closed") {
       return ephemeralMessage("This ticket is already closed.");
     }

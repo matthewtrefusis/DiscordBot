@@ -153,3 +153,14 @@ export function isTicketStaff(
   }
   return false;
 }
+
+export function isTicketModerator(
+  ctx: InteractionContext,
+  staffRoleId: string | null,
+): boolean {
+  return (
+    isTicketStaff(ctx, staffRoleId) ||
+    hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.MODERATE_MEMBERS) ||
+    hasGuildPermission(ctx.memberPermissions, DISCORD_PERMISSIONS.MANAGE_CHANNELS)
+  );
+}

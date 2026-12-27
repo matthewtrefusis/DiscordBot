@@ -164,3 +164,15 @@ export async function closeTicket(
     .run();
   return getTicketById(db, guildId, id);
 }
+
+export async function deleteTicket(
+  db: D1Database,
+  guildId: string,
+  id: string,
+): Promise<boolean> {
+  const result = await db
+    .prepare("DELETE FROM tickets WHERE guild_id = ? AND id = ? AND status = 'closed'")
+    .bind(guildId, id)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
+}

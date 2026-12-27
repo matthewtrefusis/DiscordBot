@@ -178,7 +178,9 @@ export function formatTicketControlsMessage(
     description:
       details && details.trim().length > 0
         ? details.trim().slice(0, 1500)
-        : "A staff member will respond shortly. Use the controls below to claim or close this ticket.",
+        : isClosed
+          ? "This ticket is closed and its transcript has been archived. Moderators can delete this channel below."
+          : "A staff member will respond shortly. Use the controls below to claim or close this ticket.",
     color,
     fields: [
       { name: "Opened by", value: `<@${ticket.openerId}>`, inline: true },
@@ -203,11 +205,22 @@ export function formatTicketControlsMessage(
           },
           {
             type: 2,
-            style: DISCORD_BUTTON_STYLES.DANGER,
+            style: isClosed ? DISCORD_BUTTON_STYLES.SECONDARY : DISCORD_BUTTON_STYLES.DANGER,
             label: isClosed ? "Closed" : "Close & Transcript",
             custom_id: `ticket:close:${ticket.id}`,
             disabled: isClosed,
           },
+          ...(isClosed
+            ? [
+                {
+                  type: 2,
+                  style: DISCORD_BUTTON_STYLES.DANGER,
+                  label: "Delete Ticket",
+                  emoji: { name: "🗑️" },
+                  custom_id: `ticket:delete:${ticket.id}`,
+                },
+              ]
+            : []),
         ],
       },
     ],
